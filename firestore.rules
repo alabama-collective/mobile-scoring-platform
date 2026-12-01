@@ -125,6 +125,76 @@ service cloud.firestore {
       }
     }
 
+    // EH Round 1 judge PIN sign in (docs/eh-round1-data-design.md, "Sign-in").
+    // The phone first records a try, then opens a session. The session is
+    // allowed only when this phone's latest guess matches the stored PIN.
+
+    function isJudgePhone() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    // The PIN, and "this judge is on the Round 1 list". Staff only: a judge's
+    // phone can never read any PIN. The session rule below still reads it.
+    match /rounds/{roundId}/judges/{judgeId} {
+      allow read, write: if isStaff();
+    }
+
+    // Step 1: one counted try per write. The guess and the new count save
+    // together, and the count may only go up by 1 from below 5.
+    match /pinAttempts/{judgeId} {
+      function countBefore() {
+        return resource == null ? 0 : resource.data.count;
+      }
+      function tryOk() {
+        let d = request.resource.data;
+        return isJudgePhone()
+          && d.keys().hasOnly(['count', 'guess', 'uid', 'at'])
+          && d.uid == request.auth.uid
+          && d.guess is string
+          && d.at == request.time
+          && countBefore() < 5
+          && d.count == countBefore() + 1;
+      }
+      // The count goes back to 0 only in the same write that opens this
+      // phone's session for this judge, so a phone cannot clear its own lock.
+      function resetOnSignIn() {
+        let session = /databases/$(database)/documents/judgeSessions/$(request.auth.uid);
+        return isJudgePhone()
+          && resource != null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count'])
+          && request.resource.data.count == 0
+          && !exists(session)
+          && existsAfter(session)
+          && getAfter(session).data.judgeId == judgeId;
+      }
+
+      allow read: if isStaff();
+      allow create: if tryOk();
+      allow update: if tryOk() || resetOnSignIn();
+    }
+
+    // Step 2: open a session that ties this phone to one judge.
+    match /judgeSessions/{uid} {
+      function sessionOk() {
+        let d = request.resource.data;
+        let judgePath = /databases/$(database)/documents/rounds/$(d.roundId)/judges/$(d.judgeId);
+        let attemptPath = /databases/$(database)/documents/pinAttempts/$(d.judgeId);
+        return isJudgePhone()
+          && request.auth.uid == uid
+          && d.keys().hasOnly(['judgeId', 'roundId', 'startedAt'])
+          && d.judgeId is string
+          && d.roundId is string
+          && d.startedAt == request.time
+          && exists(judgePath)
+          && exists(attemptPath)
+          && get(attemptPath).data.uid == uid
+          && get(attemptPath).data.guess == get(judgePath).data.pin
+          && getAfter(attemptPath).data.count == 0;
+      }
+
+      allow create: if sessionOk();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
