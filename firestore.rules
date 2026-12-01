@@ -153,27 +153,42 @@ service cloud.firestore {
           && d.guess is string
           && d.at == request.time
           && countBefore() < 5
-          && d.count == countBefore() + 1;
+          && d.count == countBefore() + 1
+          && guessIsOwn();
       }
-      // The count goes back to 0 only in the same write that opens this
-      // phone's session for this judge, so a phone cannot clear its own lock.
+      // A phone may only open a session with a guess it saved itself. When a
+      // different phone records a try, its write must replace the stored
+      // guess; it cannot keep another phone's guess under its own ID.
+      function guessIsOwn() {
+        return resource == null
+          || resource.data.uid == request.auth.uid
+          || request.resource.data.diff(resource.data).affectedKeys().hasAny(['guess']);
+      }
+      // The count goes back to 0, and the guess is cleared, only in the same
+      // write that opens this phone's session for this judge, so a phone
+      // cannot clear its own lock. Clearing the guess lets a second device
+      // for the same judge then enter the same PIN.
       function resetOnSignIn() {
         let session = /databases/$(database)/documents/judgeSessions/$(request.auth.uid);
         return isJudgePhone()
           && resource != null
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count', 'guess'])
           && request.resource.data.count == 0
+          && request.resource.data.guess == ''
           && !exists(session)
           && existsAfter(session)
           && getAfter(session).data.judgeId == judgeId;
       }
 
-      // Staff unlock a name by setting its count back to 0, and nothing else.
+      // Staff unlock a name by setting its count back to 0. They may also
+      // clear the stored guess, and change nothing else.
       function staffUnlock() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
         return isStaff()
           && resource != null
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count'])
-          && request.resource.data.count == 0;
+          && changed.hasOnly(['count', 'guess'])
+          && request.resource.data.count == 0
+          && (!changed.hasAny(['guess']) || request.resource.data.guess == '');
       }
 
       allow read: if isStaff();

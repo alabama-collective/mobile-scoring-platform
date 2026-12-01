@@ -33,11 +33,12 @@ type Db = ReturnType<typeof judgeDb>;
 const tryPin = (db: Db, judgeId: string, guess: string, count: number, uid: string) =>
   setDoc(doc(db, `pinAttempts/${judgeId}`), { count, guess, uid, at: serverTimestamp() });
 
-// Step 2: the phone opens its session, and the try count goes back to 0.
+// Step 2: the phone opens its session, the try count goes back to 0, and the
+// stored guess is cleared.
 const signIn = (db: Db, uid: string, judgeId: string) => {
   const b = writeBatch(db);
   b.set(doc(db, `judgeSessions/${uid}`), { judgeId, roundId: ROUND, startedAt: serverTimestamp() });
-  b.update(doc(db, `pinAttempts/${judgeId}`), { count: 0 });
+  b.update(doc(db, `pinAttempts/${judgeId}`), { count: 0, guess: '' });
   return b.commit();
 };
 
@@ -102,5 +103,22 @@ describe('Judge PIN sign in', () => {
     const db = judgeDb(PHONE_A);
     await assertSucceeds(tryPin(db, JUDGE_A, PIN, 1, PHONE_A));
     await assertSucceeds(signIn(db, PHONE_A, JUDGE_A));
+  });
+
+  it("a second phone cannot take over a correct PIN another phone entered", async () => {
+    const dbA = judgeDb(PHONE_A);
+    const dbB = judgeDb(PHONE_B);
+    // Phone A enters Judge A's correct PIN but has not signed in yet.
+    await assertSucceeds(tryPin(dbA, JUDGE_A, PIN, 1, PHONE_A));
+    // Phone B tries to record a try under its own ID while keeping A's guess.
+    await assertFails(
+      updateDoc(doc(dbB, `pinAttempts/${JUDGE_A}`), { count: 2, uid: PHONE_B, at: serverTimestamp() }),
+    );
+    await assertFails(signIn(dbB, PHONE_B, JUDGE_A));
+    // Phone A still signs in with its own guess.
+    await assertSucceeds(signIn(dbA, PHONE_A, JUDGE_A));
+    // A second device for the same judge can still sign in with the PIN.
+    await assertSucceeds(tryPin(dbB, JUDGE_A, PIN, 1, PHONE_B));
+    await assertSucceeds(signIn(dbB, PHONE_B, JUDGE_A));
   });
 });
