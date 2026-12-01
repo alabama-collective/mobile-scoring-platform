@@ -168,9 +168,17 @@ service cloud.firestore {
           && getAfter(session).data.judgeId == judgeId;
       }
 
+      // Staff unlock a name by setting its count back to 0, and nothing else.
+      function staffUnlock() {
+        return isStaff()
+          && resource != null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count'])
+          && request.resource.data.count == 0;
+      }
+
       allow read: if isStaff();
       allow create: if tryOk();
-      allow update: if tryOk() || resetOnSignIn();
+      allow update: if tryOk() || resetOnSignIn() || staffUnlock();
     }
 
     // Step 2: open a session that ties this phone to one judge.
