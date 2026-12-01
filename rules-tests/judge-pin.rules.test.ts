@@ -1,0 +1,106 @@
+// EH Round 1 judge PIN sign in (docs/eh-round1-data-design.md, "Sign-in").
+// A phone records each PIN try in pinAttempts/{judgeId}, then opens
+// judgeSessions/{uid}. The rules allow the session only when this phone's
+// latest guess matches the staff-only PIN, and a sixth try is refused until
+// staff unlock the name. Runs against the test database only
+// (npm run test:rules). Practice data only: Judge A, Judge B, PIN 0000.
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  type RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import { doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+
+const STAFF = { email: 'staff@example.com', firebase: { sign_in_provider: 'password' } };
+const ROUND = 'round-1';
+const JUDGE_A = 'judge-a';
+const JUDGE_B = 'judge-b';
+const PHONE_A = 'phone-a';
+const PHONE_B = 'phone-b';
+const PIN = '0000';
+const WRONG_PIN = '1234';
+
+let env: RulesTestEnvironment;
+const staffDb = () => env.authenticatedContext('staff-uid', STAFF).firestore();
+const judgeDb = (uid: string) =>
+  env.authenticatedContext(uid, { firebase: { sign_in_provider: 'anonymous' } }).firestore();
+type Db = ReturnType<typeof judgeDb>;
+
+// Step 1: the phone records a try. The guess and the new count save together.
+const tryPin = (db: Db, judgeId: string, guess: string, count: number, uid: string) =>
+  setDoc(doc(db, `pinAttempts/${judgeId}`), { count, guess, uid, at: serverTimestamp() });
+
+// Step 2: the phone opens its session, and the try count goes back to 0.
+const signIn = (db: Db, uid: string, judgeId: string) => {
+  const b = writeBatch(db);
+  b.set(doc(db, `judgeSessions/${uid}`), { judgeId, roundId: ROUND, startedAt: serverTimestamp() });
+  b.update(doc(db, `pinAttempts/${judgeId}`), { count: 0 });
+  return b.commit();
+};
+
+// Five wrong tries lock Judge A's name.
+const lockJudgeA = async () => {
+  const db = judgeDb(PHONE_A);
+  for (let count = 1; count <= 5; count++) {
+    await assertSucceeds(tryPin(db, JUDGE_A, WRONG_PIN, count, PHONE_A));
+  }
+};
+
+beforeAll(async () => {
+  // Its own test database (firebase.rules-test.json, port 8180), so clearing it
+  // between tests never touches the preview's practice data on port 8080.
+  const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8180').split(':');
+  env = await initializeTestEnvironment({
+    projectId: 'demo-tac-rules',
+    firestore: { rules: readFileSync('firestore.rules', 'utf8'), host, port: Number(port) },
+  });
+});
+afterAll(async () => env?.cleanup());
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, `rounds/${ROUND}/judges/${JUDGE_A}`), { pin: PIN });
+    await setDoc(doc(db, `rounds/${ROUND}/judges/${JUDGE_B}`), { pin: PIN });
+  });
+});
+
+describe('Judge PIN sign in', () => {
+  it('the correct PIN signs in', async () => {
+    const db = judgeDb(PHONE_A);
+    await assertSucceeds(tryPin(db, JUDGE_A, PIN, 1, PHONE_A));
+    await assertSucceeds(signIn(db, PHONE_A, JUDGE_A));
+  });
+
+  it('a wrong PIN is refused', async () => {
+    const db = judgeDb(PHONE_A);
+    // The try itself saves, so it counts toward the lock.
+    await assertSucceeds(tryPin(db, JUDGE_A, WRONG_PIN, 1, PHONE_A));
+    await assertFails(signIn(db, PHONE_A, JUDGE_A));
+  });
+
+  it('a sixth try is refused, even with the correct PIN', async () => {
+    await lockJudgeA();
+    const db = judgeDb(PHONE_A);
+    await assertFails(tryPin(db, JUDGE_A, PIN, 6, PHONE_A));
+    await assertFails(signIn(db, PHONE_A, JUDGE_A));
+    // The phone cannot unlock the name itself.
+    await assertFails(tryPin(db, JUDGE_A, PIN, 0, PHONE_A));
+    await assertFails(updateDoc(doc(db, `pinAttempts/${JUDGE_A}`), { count: 0 }));
+    // Only Judge A is locked: Judge B still signs in.
+    const dbB = judgeDb(PHONE_B);
+    await assertSucceeds(tryPin(dbB, JUDGE_B, PIN, 1, PHONE_B));
+    await assertSucceeds(signIn(dbB, PHONE_B, JUDGE_B));
+  });
+
+  it('a staff unlock resets the count', async () => {
+    await lockJudgeA();
+    await assertSucceeds(updateDoc(doc(staffDb(), `pinAttempts/${JUDGE_A}`), { count: 0 }));
+    const db = judgeDb(PHONE_A);
+    await assertSucceeds(tryPin(db, JUDGE_A, PIN, 1, PHONE_A));
+    await assertSucceeds(signIn(db, PHONE_A, JUDGE_A));
+  });
+});
