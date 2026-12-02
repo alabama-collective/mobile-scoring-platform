@@ -147,7 +147,7 @@ describe('Scores', () => {
     await assertSucceeds(setDoc(doc(judgeDb('judge-phone-b'), scorePath(theirs)), theirs));
 
     const subs = collection(judgeDb('judge-phone-a'), `${COMP}/submissions`);
-    await assertSucceeds(getDocs(query(subs, where('uid', '==', 'judge-phone-a'))));
+    await assertSucceeds(getDocs(query(subs, where('roundId', '==', 'round-1'), where('uid', '==', 'judge-phone-a'))));
     await assertFails(getDocs(subs));
     await assertFails(getDoc(doc(judgeDb('judge-phone-a'), scorePath(theirs))));
     await assertSucceeds(getDocs(collection(staffDb(), `${COMP}/submissions`)));
