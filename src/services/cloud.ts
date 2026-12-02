@@ -35,6 +35,7 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -70,7 +71,16 @@ export interface CloudState {
   // PIN). PINs stay in memory on the staff page only, never in local storage.
   pinRounds: Record<string, boolean>;
   roundPins: Record<string, string>;
+  // This phone's PIN session: undefined while checking, null when there is none.
+  judgeSession?: JudgeSession | null;
 }
+
+export interface JudgeSession {
+  judgeId: string;
+  roundId: string;
+}
+
+export type PinSignInResult = 'ok' | 'wrong' | 'locked' | 'offline' | 'error';
 
 let state: CloudState = {
   enabled: false,
@@ -114,6 +124,8 @@ const statusCol = (roundId: string) => collection(db!, 'competitions', COMPETITI
 // A judge's PIN, and "this judge is on the round's list". Top level, as in
 // firestore.rules, and staff only.
 const roundJudgesCol = (roundId: string) => collection(db!, 'rounds', roundId, 'judges');
+const pinAttemptRef = (judgeId: string) => doc(db!, 'pinAttempts', judgeId);
+const judgeSessionRef = (uid: string) => doc(db!, 'judgeSessions', uid);
 // A status record says a judge has scored a team, never the score.
 const statusRecord = (sub: JudgeScoreSubmission, uid: string) => ({
   roundId: sub.roundId,
@@ -389,6 +401,27 @@ const listen = (u: User) => {
     )
   );
 
+  // EH Round 1: a judge's phone watches its own PIN session, so it stays
+  // signed in after a refresh and knows when sign-out has finished.
+  if (!staff && !viewer) {
+    setState({ judgeSession: undefined });
+    unsubs.push(
+      onSnapshot(
+        judgeSessionRef(u.uid),
+        (snap) => {
+          const d = snap.data();
+          setState({
+            judgeSession:
+              snap.exists() && d ? { judgeId: String(d.judgeId), roundId: String(d.roundId) } : null,
+          });
+        },
+        () => setState({ judgeSession: null })
+      )
+    );
+  } else {
+    setState({ judgeSession: null });
+  }
+
   if (viewer) {
     // Floor support never asks for scores; the database would refuse anyway.
     listenViewer(u);
@@ -470,6 +503,7 @@ export const startCloud = (): void => {
         viewers: [],
         pinRounds: {},
         roundPins: {},
+        judgeSession: undefined,
       });
       signInAnonymously(auth!).catch((e) => setState({ error: plainMessage(e) }));
       return;
@@ -604,6 +638,76 @@ export const setPinRound = async (roundId: string, on: boolean): Promise<boolean
   if (!db || !state.isStaff) return false;
   try {
     await setDoc(compRef(), { pinRounds: { [roundId]: on } }, { merge: true });
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
+  }
+};
+
+// ---- EH Round 1 judge PIN sign in (docs/eh-round1-data-design.md) ---------
+
+const MAX_TRIES = 5;
+
+const errorCode = (e: unknown): string => (e as { code?: string })?.code || '';
+const isOffline = (e: unknown) => {
+  const code = errorCode(e);
+  return code.includes('unavailable') || code.includes('network') || code.includes('deadline-exceeded');
+};
+const isRefused = (e: unknown) => errorCode(e).includes('permission-denied');
+
+// Signing in, in two steps. Both use a transaction with writes only, so a try
+// made with no signal is refused straight away, never queued and sent later.
+//
+// Step 1 saves the try. The phone cannot read the try count (staff only), so
+// it offers count 1, then 2, up to 5, and the database accepts only the one
+// that is exactly 1 more than before. A refused write changes nothing and is
+// not counted. If all 5 are refused, the name is already locked.
+//
+// Step 2 opens the session and, in the same write, sets the count back to 0
+// and clears the guess. The database allows it only if the guess matches.
+export const judgePinSignIn = async (judgeId: string, roundId: string, pin: string): Promise<PinSignInResult> => {
+  if (!db || !user || !isValidPin(pin)) return 'error';
+  const uid = user.uid;
+  try {
+    // The reset in step 2 needs this phone to have no session yet.
+    if (state.judgeSession) await deleteDoc(judgeSessionRef(uid));
+
+    let saved = 0;
+    for (let n = 1; n <= MAX_TRIES && !saved; n++) {
+      try {
+        await runTransaction(db, async (t) => {
+          t.set(pinAttemptRef(judgeId), { count: n, guess: String(pin), uid, at: serverTimestamp() });
+        });
+        saved = n;
+      } catch (e) {
+        if (!isRefused(e)) throw e;
+      }
+    }
+    if (!saved) return 'locked';
+
+    try {
+      await runTransaction(db, async (t) => {
+        t.set(judgeSessionRef(uid), { judgeId, roundId, startedAt: serverTimestamp() });
+        t.update(pinAttemptRef(judgeId), { count: 0, guess: '' });
+      });
+      return 'ok';
+    } catch (e) {
+      if (!isRefused(e)) throw e;
+      return saved >= MAX_TRIES ? 'locked' : 'wrong';
+    }
+  } catch (e) {
+    if (isOffline(e)) return 'offline';
+    setState({ error: plainMessage(e) });
+    return 'error';
+  }
+};
+
+// Signing out deletes this phone's session. The judge returns to the name list.
+export const judgePinSignOut = async (): Promise<boolean> => {
+  if (!db || !user) return false;
+  try {
+    await deleteDoc(judgeSessionRef(user.uid));
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });

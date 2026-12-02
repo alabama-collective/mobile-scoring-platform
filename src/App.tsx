@@ -9,12 +9,21 @@ import {
   watchRoundPins,
   saveJudgePin,
   setPinRound,
+  judgePinSignIn,
+  judgePinSignOut,
 } from './services/cloud';
 import { RoundJudgePins } from './components/RoundJudgePins';
 import { round1Judges } from './services/judgePins';
 import { StaffSignIn } from './components/StaffSignIn';
 import { StartScreen } from './components/StartScreen';
-import { JudgeHeader, JudgingNotStarted, JudgeNamePicker, RoundPicker } from './components/JudgeShell';
+import {
+  JudgeHeader,
+  JudgingNotStarted,
+  JudgeNamePicker,
+  RoundPicker,
+  JudgePinEntry,
+  CheckingSignIn,
+} from './components/JudgeShell';
 import { Header } from './components/Header';
 import { RoundManager } from './components/RoundManager';
 import { RubricBuilder } from './components/RubricBuilder';
@@ -88,6 +97,9 @@ export const App: React.FC = () => {
     setJudgeRoundIdState(id);
     write(JUDGE_ROUND_KEY, id);
   };
+  // EH Round 1: the name tapped on the PIN screen. Memory only: a tapped name
+  // gives no access until the PIN opens a session.
+  const [pinPickId, setPinPickId] = useState<string | null>(null);
   const [competition, setCompetition] = useState<Competition>(() => storageService.getCompetition());
   const [templates, setTemplates] = useState<RubricTemplate[]>(() => storageService.getTemplates());
   const [activeTab, setActiveTab] = useState<'admin' | 'live' | 'judge' | 'templates'>('admin');
@@ -265,6 +277,66 @@ export const App: React.FC = () => {
   }
 
   // ---- MSP-46 / MSP-03: judge flow. Always the live round, never a draft. ----
+  // EH Round 1 (docs/eh-round1-data-design.md): in a round staff marked as a
+  // PIN round, the judge taps their name, then enters their PIN. Who is
+  // signed in comes from this phone's session, never from the remembered name.
+  const pinLiveRound =
+    mode === 'judge' && cloud.enabled && !competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live')
+      ? competition.rounds.find((r) => r.status === 'live' && r.roundType !== 'finale' && cloud.pinRounds?.[r.id])
+      : undefined;
+  if (pinLiveRound) {
+    const session = cloud.judgeSession;
+    const sessionJudge =
+      session && session.roundId === pinLiveRound.id ? competition.judges.find((j) => j.id === session.judgeId) : undefined;
+    const picked = competition.judges.find((j) => j.id === pinPickId);
+    let body: React.ReactNode;
+    if (session === undefined) body = <CheckingSignIn />;
+    else if (sessionJudge)
+      body = (
+        <JudgeScoringPortal
+          key={`${pinLiveRound.id}-${sessionJudge.id}`}
+          competition={competition}
+          activeRound={pinLiveRound}
+          lockedJudgeId={sessionJudge.id}
+          onScoreSubmitted={() => setRefreshTrigger((prev) => prev + 1)}
+        />
+      );
+    else if (picked)
+      body = (
+        <JudgePinEntry
+          key={picked.id}
+          judge={picked}
+          onSubmit={(pin) => judgePinSignIn(picked.id, pinLiveRound.id, pin)}
+          onBack={() => setPinPickId(null)}
+        />
+      );
+    else
+      body = (
+        <JudgeNamePicker judges={round1Judges(competition)} onPick={(id) => setPinPickId(id)} labelFor={(b) => boothLabel(competition, b)} />
+      );
+    return (
+      <div className="min-h-screen bg-tac-ink-900 text-tac-stone-100 flex flex-col font-body">
+        <JudgeHeader
+          judge={sessionJudge}
+          onNotYou={
+            sessionJudge
+              ? () => {
+                  setPinPickId(null);
+                  void judgePinSignOut();
+                }
+              : undefined
+          }
+        />
+        <main className="flex-1 w-full mx-auto px-4 py-5 space-y-4">{body}</main>
+        <footer className="py-6 text-center">
+          <button onClick={() => setMode('start')} className="text-xs text-tac-stone-500 hover:text-tac-stone-300 underline underline-offset-2">
+            Staff? Go to the start screen
+          </button>
+        </footer>
+      </div>
+    );
+  }
+
   if (mode === 'judge') {
     const judge = competition.judges.find((j) => j.id === judgeId);
     // Steph's story D: Round 1 judges only ever see Round 1, finale judges

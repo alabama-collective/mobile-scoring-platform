@@ -1,7 +1,9 @@
-import React from 'react';
-import { Clock, UserCheck } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Clock, Lock, UserCheck } from 'lucide-react';
 import type { Competition, Judge, Round } from '../types';
 import { isFinaleJudge } from '../services/booths';
+import { cleanPinInput, isValidPin } from '../services/judgePins';
+import type { PinSignInResult } from '../services/cloud';
 
 const BRAND = `${import.meta.env.BASE_URL}brand/`;
 
@@ -101,5 +103,104 @@ export const JudgeNamePicker: React.FC<{ judges: Judge[]; onPick: (id: string) =
       ))}
       {judges.length === 0 && <p className="text-sm text-tac-stone-400">No judges have been added yet. Please ask staff.</p>}
     </div>
+  );
+};
+
+// EH Round 1 (docs/eh-round1-data-design.md, "Wrong PIN and the 5-try lock").
+export const TAC_INBOX = 'TAC-PM@tidalits.com';
+
+const ContactLine: React.FC<{ lead: string }> = ({ lead }) => (
+  <>
+    {lead} Contact the TAC team at{' '}
+    <a href={`mailto:${TAC_INBOX}`} className="underline underline-offset-2 font-semibold">
+      {TAC_INBOX}
+    </a>
+    .
+  </>
+);
+
+// While the phone checks whether it is already signed in, so the PIN screen
+// does not flash up for a judge who is.
+export const CheckingSignIn: React.FC = () => (
+  <div className="max-w-xl mx-auto bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-6 text-center">
+    <p className="text-sm text-tac-stone-300">Checking sign-in…</p>
+  </div>
+);
+
+// In a PIN round, after the judge taps their name: their 4-digit PIN.
+export const JudgePinEntry: React.FC<{
+  judge: Judge;
+  onSubmit: (pin: string) => Promise<PinSignInResult>;
+  onBack: () => void;
+}> = ({ judge, onSubmit, onBack }) => {
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<PinSignInResult | null>(null);
+  // A ref, not state, so a fast double tap cannot send two tries.
+  const sending = useRef(false);
+  const locked = result === 'locked';
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sending.current || locked || !isValidPin(pin)) return;
+    sending.current = true;
+    setBusy(true);
+    setResult(null);
+    try {
+      const r = await onSubmit(pin);
+      if (r !== 'ok') {
+        setResult(r);
+        setPin('');
+      }
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="max-w-xl mx-auto bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-5 space-y-4">
+      <div>
+        <h2 className="font-display font-bold text-lg text-white">Hi, {judge.name}</h2>
+        <p className="text-sm text-tac-stone-300">Enter your 4-digit PIN.</p>
+      </div>
+      <label className="block space-y-1">
+        <span className="text-xs uppercase tracking-widest text-tac-gold-500 font-bold">PIN</span>
+        <input
+          type="password"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={4}
+          value={pin}
+          disabled={locked || busy}
+          onChange={(e) => setPin(cleanPinInput(e.target.value))}
+          className="w-full px-4 py-3 bg-tac-ink-900 border border-tac-ink-600 rounded-sm text-2xl tracking-[0.5em] text-white disabled:opacity-50"
+        />
+      </label>
+      {result && result !== 'ok' && (
+        <p
+          role="alert"
+          className={`text-sm rounded-sm border px-3 py-2 ${
+            locked ? 'bg-red-950/80 text-red-200 border-red-800' : 'bg-tac-gold-950/80 text-tac-gold-200 border-tac-gold-800'
+          }`}
+        >
+          {locked && <Lock className="inline w-4 h-4 mr-1 -mt-0.5" />}
+          {result === 'wrong' && <ContactLine lead="That PIN doesn't match." />}
+          {locked && <ContactLine lead="This name is locked after 5 wrong tries." />}
+          {result === 'offline' && 'No connection. Try again when the phone has signal.'}
+          {result === 'error' && 'Something went wrong. Try again.'}
+        </p>
+      )}
+      <button
+        type="submit"
+        disabled={locked || busy || !isValidPin(pin)}
+        className="w-full px-4 py-3 bg-tac-gold-500 hover:bg-tac-gold-400 text-tac-ink-900 font-bold rounded-sm disabled:opacity-40"
+      >
+        {busy ? 'Checking…' : 'Sign in'}
+      </button>
+      <button type="button" onClick={onBack} className="text-xs text-tac-gold-400 underline underline-offset-2">
+        Not you? Pick another name
+      </button>
+    </form>
   );
 };

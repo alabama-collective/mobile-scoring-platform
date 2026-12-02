@@ -5,14 +5,14 @@
 // staff unlock the name. Runs against the test database only
 // (npm run test:rules). Practice data only: Judge A, Judge B, PIN 0000.
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertFails,
   assertSucceeds,
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 
 const STAFF = { email: 'staff@example.com', firebase: { sign_in_provider: 'password' } };
 const ROUND = 'round-1';
@@ -103,6 +103,36 @@ describe('Judge PIN sign in', () => {
     const db = judgeDb(PHONE_A);
     await assertSucceeds(tryPin(db, JUDGE_A, PIN, 1, PHONE_A));
     await assertSucceeds(signIn(db, PHONE_A, JUDGE_A));
+  });
+
+  // The phone cannot read the try count, so the sign-in screen offers count 1,
+  // then 2, up to 5 (judgePinSignIn in src/services/cloud.ts). Only the right
+  // one is accepted, and a refused write is not counted.
+  it('the phone finds the next count by trying 1 to 5, and refused writes cost no tries', async () => {
+    const db = judgeDb(PHONE_A);
+    const tryNextCount = async (guess: string) => {
+      for (let n = 1; n <= 5; n++) {
+        try {
+          await tryPin(db, JUDGE_A, guess, n, PHONE_A);
+          return n;
+        } catch {
+          /* refused: not the next count */
+        }
+      }
+      return 0; // all refused: the name is locked
+    };
+    // Three wrong PINs land on counts 1, 2 and 3, despite the refused writes before each.
+    expect(await tryNextCount(WRONG_PIN)).toBe(1);
+    expect(await tryNextCount(WRONG_PIN)).toBe(2);
+    expect(await tryNextCount(WRONG_PIN)).toBe(3);
+    // The fourth try, with the right PIN, lands on count 4 and signs in.
+    expect(await tryNextCount(PIN)).toBe(4);
+    await assertSucceeds(signIn(db, PHONE_A, JUDGE_A));
+    // Five wrong tries after that lock the name: a sixth finds no count.
+    await assertSucceeds(deleteDoc(doc(db, `judgeSessions/${PHONE_A}`)));
+    for (let i = 1; i <= 5; i++) expect(await tryNextCount(WRONG_PIN)).toBe(i);
+    expect(await tryNextCount(PIN)).toBe(0);
+    await assertFails(signIn(db, PHONE_A, JUDGE_A));
   });
 
   it("a second phone cannot take over a correct PIN another phone entered", async () => {
