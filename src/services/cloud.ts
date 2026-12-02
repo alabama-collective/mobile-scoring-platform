@@ -49,6 +49,7 @@ import { INITIAL_COMPETITION } from '../data/seedData';
 import type { Competition, JudgeScoreSubmission } from '../types';
 import { applyFinaleTimer, setFinaleTimerSender, type FinaleTimer } from './finaleTimer';
 import { normalizeEmail, type StatusMark, type ViewerScope } from './floorStatus';
+import { isValidPin } from './judgePins';
 
 export type SendState = 'sending' | 'sent' | 'failed';
 
@@ -64,6 +65,11 @@ export interface CloudState {
   viewerScope?: ViewerScope | null;   // null: checked, not on the approved list
   statusMarks: StatusMark[];          // which scores are in, for the rounds this viewer may see
   viewers: { email: string; scope: ViewerScope }[]; // the approved list, staff only
+  // EH Round 1 (docs/eh-round1-data-design.md): rounds where judges sign in
+  // with a PIN, and the PINs of the round open on the staff page (judge id ->
+  // PIN). PINs stay in memory on the staff page only, never in local storage.
+  pinRounds: Record<string, boolean>;
+  roundPins: Record<string, string>;
 }
 
 let state: CloudState = {
@@ -74,6 +80,8 @@ let state: CloudState = {
   sends: {},
   statusMarks: [],
   viewers: [],
+  pinRounds: {},
+  roundPins: {},
 };
 const listeners = new Set<() => void>();
 const setState = (patch: Partial<CloudState>) => {
@@ -103,6 +111,9 @@ const contactsRef = () => doc(db!, 'competitions', COMPETITION_DOC_ID, 'private'
 const submissionsCol = () => collection(db!, 'competitions', COMPETITION_DOC_ID, 'submissions');
 const viewersCol = () => collection(db!, 'competitions', COMPETITION_DOC_ID, 'viewers');
 const statusCol = (roundId: string) => collection(db!, 'competitions', COMPETITION_DOC_ID, 'rounds', roundId, 'status');
+// A judge's PIN, and "this judge is on the round's list". Top level, as in
+// firestore.rules, and staff only.
+const roundJudgesCol = (roundId: string) => collection(db!, 'rounds', roundId, 'judges');
 // A status record says a judge has scored a team, never the score.
 const statusRecord = (sub: JudgeScoreSubmission, uid: string) => ({
   roundId: sub.roundId,
@@ -350,6 +361,7 @@ const listen = (u: User) => {
         if (snap.exists()) {
           remoteCompetition = snap.data().competition as Competition;
           applyCompetition();
+          setState({ pinRounds: (snap.data().pinRounds as Record<string, boolean>) ?? {} });
           // Story F: the finale timer. The start time is the database's own
           // clock, so every phone counts down from the same moment.
           const ft = snap.data().finaleTimer;
@@ -450,7 +462,15 @@ export const startCloud = (): void => {
       unsubs.forEach((f) => f());
       unsubs = [];
       stopStatus();
-      setState({ signedIn: false, isStaff: false, viewerEmail: undefined, viewerScope: undefined, viewers: [] });
+      setState({
+        signedIn: false,
+        isStaff: false,
+        viewerEmail: undefined,
+        viewerScope: undefined,
+        viewers: [],
+        pinRounds: {},
+        roundPins: {},
+      });
       signInAnonymously(auth!).catch((e) => setState({ error: plainMessage(e) }));
       return;
     }
@@ -536,6 +556,54 @@ export const removeViewer = async (email: string): Promise<boolean> => {
   if (!db || !state.isStaff) return false;
   try {
     await deleteDoc(doc(viewersCol(), normalizeEmail(email)));
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
+  }
+};
+
+// ---- EH Round 1 judge PINs (docs/eh-round1-data-design.md, "Sign-in") ------
+
+// Staff page only: the PINs of one round, while its section is open. Returns
+// the function that stops listening.
+export const watchRoundPins = (roundId: string): (() => void) => {
+  if (!db || !state.isStaff) return () => {};
+  const stop = onSnapshot(
+    roundJudgesCol(roundId),
+    (snap) =>
+      setState({
+        roundPins: Object.fromEntries(
+          snap.docs.map((d) => [d.id, String(d.data().pin ?? '')])
+        ),
+      }),
+    (e) => setState({ error: plainMessage(e) })
+  );
+  return () => {
+    stop();
+    setState({ roundPins: {} });
+  };
+};
+
+// Staff: give a judge a PIN, or change it. This record also puts the judge
+// on the round's list. The PIN is always text, so a leading 0 is kept.
+export const saveJudgePin = async (roundId: string, judgeId: string, name: string, pin: string): Promise<boolean> => {
+  if (!db || !state.isStaff || !isValidPin(pin)) return false;
+  try {
+    await setDoc(doc(roundJudgesCol(roundId), judgeId), { pin: String(pin), name, updatedAt: serverTimestamp() });
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
+  }
+};
+
+// Staff: mark a round as a PIN round, or not. Its own field on the competition
+// record, so a competition save never wipes it.
+export const setPinRound = async (roundId: string, on: boolean): Promise<boolean> => {
+  if (!db || !state.isStaff) return false;
+  try {
+    await setDoc(compRef(), { pinRounds: { [roundId]: on } }, { merge: true });
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });

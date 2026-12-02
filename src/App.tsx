@@ -1,7 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { Competition, Rubric, RoundStatus, RubricTemplate } from './types';
 import { storageService, DATA_CHANGED_EVENT } from './services/storageService';
-import { useCloudState, staffSignOut, saveViewer, removeViewer } from './services/cloud';
+import {
+  useCloudState,
+  staffSignOut,
+  saveViewer,
+  removeViewer,
+  watchRoundPins,
+  saveJudgePin,
+  setPinRound,
+} from './services/cloud';
+import { RoundJudgePins } from './components/RoundJudgePins';
+import { round1Judges } from './services/judgePins';
 import { StaffSignIn } from './components/StaffSignIn';
 import { StartScreen } from './components/StartScreen';
 import { JudgeHeader, JudgingNotStarted, JudgeNamePicker, RoundPicker } from './components/JudgeShell';
@@ -112,6 +122,22 @@ export const App: React.FC = () => {
 
   const activeRound =
     competition.rounds.find((r) => r.id === activeRoundId) || competition.rounds[0];
+
+  // EH Round 1: staff see the selected round's judge PINs on the admin page only.
+  const pinRoundId = activeTab === 'admin' && activeRound && activeRound.roundType !== 'finale' ? activeRound.id : null;
+  useEffect(() => {
+    if (!cloud.isStaff || !pinRoundId) return undefined;
+    return watchRoundPins(pinRoundId);
+  }, [cloud.isStaff, pinRoundId]);
+
+  // A judge added here goes on the Round 1 roster (their name shows on the
+  // sign-in list) and gets their PIN record under the same judge id.
+  const handleAddPinJudge = async (name: string, pin: string) => {
+    if (!activeRound) return false;
+    const judge = storageService.addJudge({ name });
+    setCompetition(storageService.getCompetition());
+    return saveJudgePin(activeRound.id, judge.id, judge.name, pin);
+  };
 
   const handleUpdateRubric = (newRubric: Rubric) => {
     const updatedRounds = competition.rounds.map((r) =>
@@ -378,6 +404,21 @@ export const App: React.FC = () => {
               onBoothDetails={handleBoothDetails}
               competition={competition}
             />
+
+            {/* EH Round 1 judge PINs (docs/eh-round1-data-design.md) */}
+            {activeRound && activeRound.roundType !== 'finale' && (
+              <RoundJudgePins
+                key={activeRound.id}
+                enabled={cloud.enabled}
+                round={activeRound}
+                judges={round1Judges(competition)}
+                pins={cloud.roundPins ?? {}}
+                isPinRound={!!cloud.pinRounds?.[activeRound.id]}
+                onAddJudge={handleAddPinJudge}
+                onSavePin={(judgeId, name, pin) => saveJudgePin(activeRound.id, judgeId, name, pin)}
+                onTogglePinRound={(on) => setPinRound(activeRound.id, on)}
+              />
+            )}
 
             {/* Story F: the finale timer, while the finale is live */}
             {competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live') && <FinaleTimerPanel />}

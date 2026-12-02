@@ -1,0 +1,248 @@
+import React, { useState } from 'react';
+import { Eye, EyeOff, KeyRound, UserPlus } from 'lucide-react';
+import type { Judge, Round } from '../types';
+import { cleanPinInput, isValidPin, PIN_HELP, sameName } from '../services/judgePins';
+
+// EH Round 1 judge PINs (docs/eh-round1-data-design.md, "Sign-in"). Staff add
+// a judge by name, set or change their PIN, and mark the round as a PIN
+// round. Each PIN is saved to rounds/{roundId}/judges/{judgeId}, a staff-only
+// record. PINs show only here, and stay hidden until staff press Show PINs,
+// so nothing shows in demos or recordings.
+
+const inputClass =
+  'bg-tac-ink-950 border border-tac-ink-700 rounded-xs px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-tac-gold-700';
+
+const PinInput: React.FC<{ value: string; onChange: (v: string) => void; label: string }> = ({ value, onChange, label }) => (
+  <input
+    type="text"
+    inputMode="numeric"
+    autoComplete="off"
+    maxLength={4}
+    placeholder="4 digits"
+    aria-label={label}
+    value={value}
+    onChange={(e) => onChange(cleanPinInput(e.target.value))}
+    className={`${inputClass} w-24 font-mono tracking-widest`}
+  />
+);
+
+const JudgePinRow: React.FC<{
+  judge: Judge;
+  pin: string | undefined;
+  showPins: boolean;
+  onSave: (pin: string) => Promise<void>;
+}> = ({ judge, pin, showPins, onSave }) => {
+  const [typed, setTyped] = useState('');
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onSave(typed);
+    if (isValidPin(typed)) setTyped('');
+  };
+  return (
+    <li className="bg-tac-ink-900 border border-tac-ink-700 rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <span className="flex items-center gap-3 min-w-0">
+        <span className="font-bold text-white">{judge.name}</span>
+        {pin === undefined ? (
+          <span className="text-amber-300">No PIN yet: not on the Round 1 list</span>
+        ) : (
+          <span className="font-mono tracking-widest text-tac-stone-200" aria-label={`PIN for ${judge.name}`}>
+            {showPins ? pin : '••••'}
+          </span>
+        )}
+      </span>
+      <form onSubmit={save} className="flex items-center gap-1.5">
+        <PinInput value={typed} onChange={setTyped} label={`New PIN for ${judge.name}`} />
+        <button
+          type="submit"
+          aria-label={`Save PIN for ${judge.name}`}
+          className="px-2.5 py-1.5 bg-tac-ink-800 hover:bg-tac-ink-700 text-tac-gold-400 font-semibold rounded-xs"
+        >
+          Save PIN
+        </button>
+      </form>
+    </li>
+  );
+};
+
+export interface RoundJudgePinsProps {
+  enabled: boolean;
+  round: Round;
+  judges: Judge[];
+  pins: Record<string, string>;
+  isPinRound: boolean;
+  onAddJudge: (name: string, pin: string) => Promise<boolean> | boolean;
+  onSavePin: (judgeId: string, name: string, pin: string) => Promise<boolean> | boolean;
+  onTogglePinRound: (on: boolean) => Promise<boolean> | boolean;
+}
+
+export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
+  enabled,
+  round,
+  judges,
+  pins,
+  isPinRound,
+  onAddJudge,
+  onSavePin,
+  onTogglePinRound,
+}) => {
+  const [name, setName] = useState('');
+  const [pin, setPin] = useState('');
+  const [message, setMessage] = useState('');
+  const [showPins, setShowPins] = useState(false);
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = name.trim().replace(/\s+/g, ' ');
+    if (!clean) return;
+    const same = judges.find((j) => sameName(j.name, clean));
+    if (same) {
+      setMessage(`${same.name} is already on this list. Use a different name, or remove the first one.`);
+      return;
+    }
+    if (!isValidPin(pin)) {
+      setMessage(PIN_HELP);
+      return;
+    }
+    if (await onAddJudge(clean, pin)) {
+      setMessage(`${clean} added with a PIN.`);
+      setName('');
+      setPin('');
+    } else {
+      setMessage('The database did not save that. Check the connection and try again.');
+    }
+  };
+
+  const savePin = async (judge: Judge, next: string) => {
+    if (!isValidPin(next)) {
+      setMessage(PIN_HELP);
+      return;
+    }
+    setMessage((await onSavePin(judge.id, judge.name, next)) ? `PIN saved for ${judge.name}.` : 'The database did not save that.');
+  };
+
+  const toggle = async () => {
+    const next = !isPinRound;
+    // Turning PIN sign-in on or off changes who a score belongs to.
+    if (
+      round.status === 'live' &&
+      !window.confirm(
+        next
+          ? `${round.name} is open. Turn on PIN sign-in now? Judges will need their PIN to save scores.`
+          : `${round.name} is open. Turn off PIN sign-in now? Scores will follow the phone, not the judge.`
+      )
+    )
+      return;
+    setMessage(
+      (await onTogglePinRound(next))
+        ? next
+          ? `PIN sign-in is on for ${round.name}.`
+          : `PIN sign-in is off for ${round.name}.`
+        : 'The database did not save that.'
+    );
+  };
+
+  const withPin = judges.filter((j) => pins[j.id] !== undefined).length;
+
+  return (
+    <section className="bg-tac-ink-800 rounded-sm border border-tac-ink-700 p-5 space-y-4" aria-label="Judge PINs">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-display font-bold text-sm text-tac-stone-100 uppercase tracking-wider flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-tac-gold-500" /> Judge PINs ({round.name})
+          </h3>
+          <p className="text-xs text-tac-stone-400 mt-1">
+            Each judge signs in with their own 4-digit PIN. Only staff can see PINs, on this page. A judge needs a PIN here to
+            save scores in a PIN round.
+          </p>
+        </div>
+        {enabled && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isPinRound}
+            onClick={toggle}
+            className="flex items-center gap-2 text-xs font-semibold text-tac-stone-200"
+          >
+            <span
+              className={`relative inline-block w-9 h-5 rounded-full border transition-colors ${
+                isPinRound ? 'bg-green-700 border-green-500' : 'bg-tac-ink-900 border-tac-ink-600'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 w-3.5 h-3.5 rounded-full bg-white transition-all ${isPinRound ? 'left-[1.1rem]' : 'left-0.5'}`}
+              />
+            </span>
+            PIN sign-in for this round
+          </button>
+        )}
+      </div>
+
+      {!enabled ? (
+        <p className="text-xs text-amber-200">This needs the shared database. It works on the live site, not on a single device.</p>
+      ) : (
+        <>
+          <form onSubmit={add} className="flex flex-wrap gap-2 items-end">
+            <label className="flex-1 min-w-[12rem] text-xs text-tac-stone-300">
+              Judge name
+              <input
+                type="text"
+                autoComplete="off"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setMessage('');
+                }}
+                placeholder="Judge full name"
+                aria-label="Judge name"
+                className={`${inputClass} mt-1 w-full`}
+              />
+            </label>
+            <label className="text-xs text-tac-stone-300">
+              PIN
+              <div className="mt-1">
+                <PinInput value={pin} onChange={setPin} label="PIN" />
+              </div>
+            </label>
+            <button
+              type="submit"
+              className="flex items-center gap-1 px-3 py-2 bg-tac-gold-500 hover:bg-tac-gold-400 text-tac-ink-950 font-bold text-xs rounded-xs"
+            >
+              <UserPlus className="w-3.5 h-3.5" /> Add
+            </button>
+          </form>
+          {message && (
+            <p role="status" className="text-xs text-tac-gold-300">
+              {message}
+            </p>
+          )}
+
+          {judges.length === 0 ? (
+            <p className="text-xs text-tac-stone-400">No Round 1 judges yet.</p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-tac-stone-400">
+                  {withPin} of {judges.length} {judges.length === 1 ? 'judge has' : 'judges have'} a PIN.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPins((s) => !s)}
+                  aria-pressed={showPins}
+                  className="flex items-center gap-1 text-xs font-semibold text-tac-gold-300 hover:text-tac-gold-200"
+                >
+                  {showPins ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showPins ? 'Hide PINs' : 'Show PINs'}
+                </button>
+              </div>
+              <ul className="space-y-1.5">
+                {judges.map((j) => (
+                  <JudgePinRow key={j.id} judge={j} pin={pins[j.id]} showPins={showPins} onSave={(p) => savePin(j, p)} />
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+};
