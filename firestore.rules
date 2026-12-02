@@ -80,8 +80,15 @@ service cloud.firestore {
             && getAfter(sub).data.uid == request.auth.uid;
         }
 
+        // A draft is never shown as "in". Older scores without a state count
+        // as submitted.
+        function scoreIsSubmitted() {
+          let sub = /databases/$(database)/documents/competitions/$(compId)/submissions/$(statusId);
+          return getAfter(sub).data.get('state', 'submitted') == 'submitted';
+        }
+
         allow read: if isStaff() || (isViewer(compId) && viewerSeesRound(compId, roundId));
-        allow create, update: if (isStaff() && statusOk()) || judgeMayMark();
+        allow create, update: if (isStaff() && statusOk()) || (judgeMayMark() && scoreIsSubmitted());
         allow delete: if isStaff();
       }
 
@@ -96,31 +103,60 @@ service cloud.firestore {
           return comp.liveRounds.get(roundId, false) == true;
         }
 
+        // EH Round 1 (docs/eh-round1-data-design.md): in a round with a PIN
+        // list, scores follow the signed in judge, not the device. Staff mark
+        // those rounds in the competition's pinRounds. Every other round
+        // (booths, finale) keeps the per-phone rule.
+        function pinRound(roundId) {
+          let comp = get(/databases/$(database)/documents/competitions/$(compId)).data;
+          return comp.get('pinRounds', {}).get(roundId, false) == true;
+        }
+
+        // This phone's PIN session belongs to this judge and this round.
+        function sessionIs(judgeId, roundId) {
+          let session = /databases/$(database)/documents/judgeSessions/$(request.auth.uid);
+          return exists(session)
+            && get(session).data.judgeId == judgeId
+            && get(session).data.roundId == roundId;
+        }
+
+        // Who a score belongs to: the session's judge in a PIN round, the
+        // phone that saved it in any other round.
+        function ownsScore(d) {
+          return pinRound(d.roundId)
+            ? sessionIs(d.judgeId, d.roundId)
+            : d.uid == request.auth.uid;
+        }
+
         // One record per round, team and judge: the record's ID must match its contents.
         function wellFormed() {
           let d = request.resource.data;
           return d.keys().hasAll(['id', 'judgeId', 'judgeName', 'teamId', 'roundId', 'scores', 'rawTotal', 'submittedAt', 'uid'])
             && d.keys().hasOnly(['id', 'judgeId', 'judgeName', 'teamId', 'roundId', 'scores', 'rawTotal',
-                                 'feedbackWorkedWell', 'feedbackCouldImprove', 'submittedAt', 'updatedAt', 'uid', 'savedAt'])
+                                 'feedbackWorkedWell', 'feedbackCouldImprove', 'submittedAt', 'updatedAt', 'uid', 'savedAt', 'state'])
             && d.id == subId
             && subId == d.roundId + '__' + d.teamId + '__' + d.judgeId
             && d.scores is map
-            && d.rawTotal is number;
+            && d.rawTotal is number
+            && d.get('state', 'submitted') in ['draft', 'submitted'];
         }
 
         function judgeMaySave() {
           // Judges' phones use the automatic anonymous sign in. A Google sign in
-          // (floor support) can never save a score.
+          // (floor support) can never save a score. uid is the device that
+          // saved it last, always this phone.
+          let d = request.resource.data;
           return signedIn()
             && request.auth.token.firebase.sign_in_provider == 'anonymous'
             && wellFormed()
-            && request.resource.data.uid == request.auth.uid
-            && roundIsLive(request.resource.data.roundId);
+            && d.uid == request.auth.uid
+            && roundIsLive(d.roundId)
+            && (!pinRound(d.roundId) || (sessionIs(d.judgeId, d.roundId) && d.keys().hasAny(['state'])));
         }
 
-        allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+        allow read: if isStaff() || (signedIn() && ownsScore(resource.data));
         allow create: if isStaff() || judgeMaySave();
-        allow update: if isStaff() || (judgeMaySave() && resource.data.uid == request.auth.uid);
+        allow update: if isStaff() || (judgeMaySave() && ownsScore(resource.data));
         allow delete: if isStaff();
       }
     }
@@ -216,6 +252,9 @@ service cloud.firestore {
       }
 
       allow create: if sessionOk();
+      // The phone reads its own session to know who is signed in, and
+      // deletes it to sign out.
+      allow read, delete: if signedIn() && request.auth.uid == uid;
     }
 
     match /{document=**} {
