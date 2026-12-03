@@ -387,7 +387,12 @@ export const App: React.FC = () => {
               {SIGNED_OUT_BY_STAFF}
             </p>
           )}
-          <JudgeNamePicker judges={round1Judges(competition)} onPick={(id) => setPinPickId(id)} labelFor={(b) => boothLabel(competition, b)} />
+          <JudgeNamePicker
+            judges={round1Judges(competition)}
+            onPick={(id) => setPinPickId(id)}
+            labelFor={(b) => boothLabel(competition, b)}
+            contactTac
+          />
         </>
       );
     return (

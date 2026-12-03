@@ -11,9 +11,9 @@ export interface EhEntry {
   sections: Record<string, string>;
 }
 
-// The video id from a YouTube link: watch?v=, youtu.be/, /shorts/, /embed/,
-// /live/. Null for anything else, including look-alike addresses.
-export const youtubeId = (url: string | null | undefined): string | null => {
+// A YouTube link, read once: the host without www. or m., and the path's
+// first part in lower case. Null when it isn't a web address.
+export const readYoutubeLink = (url: string | null | undefined) => {
   if (!url) return null;
   let u: URL;
   try {
@@ -23,12 +23,28 @@ export const youtubeId = (url: string | null | undefined): string | null => {
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
   const host = u.hostname.toLowerCase().replace(/^(www\.|m\.)/, '');
+  const [, first = '', second] = u.pathname.split('/');
+  return { u, host, first: first.toLowerCase(), second };
+};
+
+// The video id from a link to one YouTube video: watch?v=, youtu.be/,
+// /shorts/, /embed/, /live/. Capitals in the address don't matter; the id
+// keeps its own (YouTube ids are case-sensitive). A timestamp or playlist
+// after the id is ignored: judges watch the one video from the start. Null
+// for anything else, including look-alike addresses. The bulk upload uses
+// this too, so what it accepts is exactly what plays on the judge screen.
+export const youtubeId = (url: string | null | undefined): string | null => {
+  const link = readYoutubeLink(url);
+  if (!link) return null;
+  const { u, host, first, second } = link;
   const ok = (id: string | null | undefined) => (id && /^[\w-]{6,}$/.test(id) ? id : null);
   if (host === 'youtu.be') return ok(u.pathname.split('/')[1]);
   if (host !== 'youtube.com' && host !== 'youtube-nocookie.com') return null;
-  if (u.pathname === '/watch') return ok(u.searchParams.get('v'));
-  const [, kind, id] = u.pathname.split('/');
-  return ['shorts', 'embed', 'live'].includes(kind) ? ok(id) : null;
+  if (first === 'watch' && !second) {
+    const v = [...u.searchParams].find(([k]) => k.toLowerCase() === 'v');
+    return ok(v?.[1]);
+  }
+  return ['shorts', 'embed', 'live'].includes(first) ? ok(second) : null;
 };
 
 // The in-app player. playsinline keeps it inside the page on iPhones; the

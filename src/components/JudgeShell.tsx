@@ -65,11 +65,13 @@ export const RoundPicker: React.FC<{ rounds: Round[]; onPick: (id: string) => vo
 );
 
 // The judge picks their own name once. The phone remembers it.
-export const JudgeNamePicker: React.FC<{ judges: Judge[]; onPick: (id: string) => void; labelFor?: (booth: string) => string }> = ({
-  judges,
-  onPick,
-  labelFor,
-}) => {
+export const JudgeNamePicker: React.FC<{
+  judges: Judge[];
+  onPick: (id: string) => void;
+  labelFor?: (booth: string) => string;
+  // PIN rounds: judges may be remote, so "ask staff" becomes the TAC address.
+  contactTac?: boolean;
+}> = ({ judges, onPick, labelFor, contactTac }) => {
   const groups = new Map<string, Judge[]>();
   // Round 1 judges grouped by booth, then the finale judges.
   [...judges.filter((j) => !isFinaleJudge(j)), ...judges.filter(isFinaleJudge)].forEach((j) => {
@@ -100,7 +102,11 @@ export const JudgeNamePicker: React.FC<{ judges: Judge[]; onPick: (id: string) =
           ))}
         </div>
       ))}
-      {judges.length === 0 && <p className="text-sm text-tac-stone-400">No judges have been added yet. Please ask staff.</p>}
+      {judges.length === 0 && (
+        <p className="text-sm text-tac-stone-400">
+          {contactTac ? <ContactLine lead="No judges have been added yet." /> : 'No judges have been added yet. Please ask staff.'}
+        </p>
+      )}
     </div>
   );
 };
@@ -108,13 +114,17 @@ export const JudgeNamePicker: React.FC<{ judges: Judge[]; onPick: (id: string) =
 // EH Round 1 (docs/eh-round1-data-design.md, "Wrong PIN and the 5-try lock").
 export const TAC_INBOX = 'TAC-PM@tidalits.com';
 
+// The TAC address as a link that writes an email. Every judge message in a PIN
+// round that sends the judge for help uses it, so they all match.
+export const TacEmail: React.FC = () => (
+  <a href={`mailto:${TAC_INBOX}`} className="underline underline-offset-2 font-semibold">
+    {TAC_INBOX}
+  </a>
+);
+
 const ContactLine: React.FC<{ lead: string }> = ({ lead }) => (
   <>
-    {lead} Contact the TAC team at{' '}
-    <a href={`mailto:${TAC_INBOX}`} className="underline underline-offset-2 font-semibold">
-      {TAC_INBOX}
-    </a>
-    .
+    {lead} Contact the TAC team at <TacEmail />.
   </>
 );
 

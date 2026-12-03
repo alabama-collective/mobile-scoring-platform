@@ -12,6 +12,7 @@
 // - Every problem is listed, and nothing is saved unless the sheet is clean.
 import type { Competition, Judge, Team } from '../types';
 import { columnKey, findTab, key, type Rows } from './bulkUpload';
+import { readYoutubeLink, youtubeId } from './pitchVideo';
 
 export const EH_GROUP = 'Round 1';
 export const MAX_TEAM_BYTES = 900 * 1024;
@@ -78,7 +79,21 @@ export const sectionKey = (heading: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
-const YOUTUBE = /^https?:\/\/(www\.|m\.)?(youtube\.com\/(watch\?(.*&)?v=|shorts\/|embed\/|live\/)|youtu\.be\/)[\w-]{6,}/i;
+// Why a link isn't one YouTube video, in words the student coordinator can
+// pass on as they are. null: it plays on the judge screen (the same rule,
+// youtubeId, so the two never disagree).
+export const videoLinkProblem = (link: string): string | null => {
+  if (youtubeId(link)) return null;
+  const MISSING_HTTPS = 'is missing https:// at the start. Add it, or copy the link again from YouTube.';
+  const ONE_VIDEO = 'Use the link to one video.';
+  if (!/^[a-z]+:\/\//i.test(link.trim()) && youtubeId(`https://${link.trim()}`)) return MISSING_HTTPS;
+  const read = readYoutubeLink(link);
+  if (read && read.host === 'youtube.com') {
+    if (read.first === 'playlist') return `is a playlist. ${ONE_VIDEO}`;
+    if (read.first.startsWith('@') || ['channel', 'c', 'user'].includes(read.first)) return `is a YouTube channel. ${ONE_VIDEO}`;
+  }
+  return `is not a link to a YouTube video. ${ONE_VIDEO}`;
+};
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const colName = (i: number): string => (i >= 26 ? colName(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + (i % 26));
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
@@ -167,7 +182,10 @@ export const planEhUpload = (book: Record<string, Rows>, idStamp = Date.now()): 
 
       const youtubeUrl = get(at.youtube);
       if (!youtubeUrl) problems.push(`${place}: the YouTube link is empty.`);
-      else if (!YOUTUBE.test(youtubeUrl)) problems.push(`${place}: "${youtubeUrl}" is not a YouTube link.`);
+      else {
+        const linkProblem = videoLinkProblem(youtubeUrl);
+        if (linkProblem) problems.push(`${place}: "${youtubeUrl}" ${linkProblem}`);
+      }
 
       const text: Record<string, string> = {};
       for (const s of sectionCols) {
@@ -232,6 +250,54 @@ export const planEhUpload = (book: Record<string, Rows>, idStamp = Date.now()): 
   }
 
   return { teams, judges, sections, challenges, problems, notes };
+};
+
+// ---- Checking each team's video before upload -------------------------------
+// The sheet check only sees a link's shape. A real-looking YouTube link can
+// still be private, deleted, wrong, or have embedding turned off, and then
+// judges see YouTube's own error inside the player on Dec 18. The upload asks
+// YouTube's public oEmbed address (free, no key) about every link first.
+
+export const OEMBED_URL = 'https://www.youtube.com/oembed';
+// Asks about the one video in YouTube's standard form, so capitals, youtu.be,
+// Shorts or a timestamp in the sheet's link can't change the answer.
+export const oembedUrlFor = (link: string): string => {
+  const watch = `https://www.youtube.com/watch?v=${youtubeId(link) ?? ''}`;
+  return `${OEMBED_URL}?url=${encodeURIComponent(watch)}&format=json`;
+};
+
+// What YouTube's answer means for one team. null: it plays inside the app.
+// 'unchecked': YouTube didn't give a clear answer (busy or down), so the check
+// can't pass.
+export const videoProblem = (teamName: string, status: number): string | null | 'unchecked' => {
+  if (status === 200) return null;
+  if (status === 401 || status === 403)
+    return `${teamName}: the video is private or can't be played inside the app. Ask the team to make it Public or Unlisted and allow embedding.`;
+  if (status === 404 || status === 400)
+    return `${teamName}: the video can't be found (deleted, or a wrong link). Ask the team for a working link.`;
+  return 'unchecked';
+};
+
+// Asks about every team's video, one by one. get returns the answer's status
+// code and throws when there is no connection. unchecked: at least one video
+// couldn't be checked, so the upload must stop rather than pass by mistake.
+export const checkVideos = async (
+  teams: Pick<EhTeam, 'name' | 'youtubeUrl'>[],
+  get: (url: string) => Promise<number>
+): Promise<{ problems: string[]; unchecked: string[] }> => {
+  const problems: string[] = [];
+  const unchecked: string[] = [];
+  for (const t of teams) {
+    let result: string | null | 'unchecked';
+    try {
+      result = videoProblem(t.name, await get(oembedUrlFor(t.youtubeUrl)));
+    } catch {
+      result = 'unchecked';
+    }
+    if (result === 'unchecked') unchecked.push(t.name);
+    else if (result) problems.push(result);
+  }
+  return { problems, unchecked };
 };
 
 // ---- What the upload saves --------------------------------------------------

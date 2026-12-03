@@ -20,6 +20,7 @@ let cloudState: Partial<CloudState>;
 vi.mock('../services/cloud', () => ({ useCloudState: () => cloudState }));
 
 import { JudgeScoringPortal } from '../components/JudgeScoringPortal';
+import { VIDEO_HELP } from '../components/PitchPanels';
 
 // A stand-in for the browser's screen-width check, which can change while
 // the screen is open (resizing, turning a tablet).
@@ -160,12 +161,23 @@ describe('The pitch video', () => {
     expect(link).toHaveAttribute('href', SAMPLE_VIDEO);
     expect(link).toHaveAttribute('target', '_blank');
     expect(link.getAttribute('rel')).toContain('noopener');
+    // YouTube's own errors (a private or deleted video) can't be seen by the
+    // app, so what to do is always on screen.
+    const help = within(video()).getByText(/^Video not playing\?/);
+    expect(help).toHaveTextContent(VIDEO_HELP);
+    expect(VIDEO_HELP).toBe('Video not playing? Try "Open on YouTube", or contact the TAC team at TAC-PM@tidalits.com.');
+    // The same TAC address as the wrong-PIN message: one tap writes an email.
+    expect(within(help).getByRole('link', { name: 'TAC-PM@tidalits.com' })).toHaveAttribute('href', 'mailto:TAC-PM@tidalits.com');
   });
 
   it("a link that isn't a YouTube video shows a message and still offers the link", () => {
     const e = allEntries();
     setUp({ entries: { ...e, 'team-1-1': { ...e['team-1-1'], youtubeUrl: 'https://example.com/pitch' } } });
-    expect(within(video()).getByRole('alert')).toHaveTextContent("This team's video link isn't working here");
+    const alert = within(video()).getByRole('alert');
+    expect(alert).toHaveTextContent(
+      'This team\'s video link isn\'t working here. Try "Open on YouTube", or contact the TAC team at TAC-PM@tidalits.com.'
+    );
+    expect(within(alert).getByRole('link', { name: 'TAC-PM@tidalits.com' })).toHaveAttribute('href', 'mailto:TAC-PM@tidalits.com');
     expect(within(video()).queryByTitle(/Pitch video for/)).not.toBeInTheDocument();
     expect(within(video()).getByRole('link', { name: /Open on YouTube/ })).toHaveAttribute('href', 'https://example.com/pitch');
   });
@@ -231,7 +243,9 @@ describe('Teams, loading and missing entries', () => {
 
   it('a team with no entry says so, with the TAC inbox', () => {
     setUp({ entries: { ...allEntries(), 'team-1-1': null } });
-    expect(screen.getByText(/No pitch video or written summary for this team yet\. Contact the TAC team at TAC-PM@tidalits\.com\./)).toBeInTheDocument();
+    const note = screen.getByText(/^No pitch video or written summary for this team yet\./);
+    expect(note).toHaveTextContent('No pitch video or written summary for this team yet. Contact the TAC team at TAC-PM@tidalits.com.');
+    expect(within(note).getByRole('link', { name: 'TAC-PM@tidalits.com' })).toHaveAttribute('href', 'mailto:TAC-PM@tidalits.com');
   });
 });
 

@@ -3,8 +3,18 @@ import { readFileSync } from 'node:fs';
 import { readXlsx } from '../../scripts/xlsx';
 import { buildXlsx, type FixtureSheet } from '../../scripts/xlsxWrite';
 import { CHALLENGES, PRACTICE_SHEET_PATH, SAMPLE_VIDEO, TEAMS_HEADER, ehPracticeTabs } from '../../scripts/ehPracticeSheet';
-import { EH_GROUP, MAX_TEAM_BYTES, ehUploadWrites, isEhSheet, planEhUpload } from '../services/ehUpload';
+import {
+  EH_GROUP,
+  MAX_TEAM_BYTES,
+  checkVideos,
+  ehUploadWrites,
+  isEhSheet,
+  oembedUrlFor,
+  planEhUpload,
+  videoProblem,
+} from '../services/ehUpload';
 import { planUpload } from '../services/bulkUpload';
+import { youtubeId } from '../services/pitchVideo';
 import { INITIAL_COMPETITION } from '../data/seedData';
 
 // EH Round 1 practice sheet and bulk upload (docs/eh-round1-data-design.md,
@@ -196,9 +206,65 @@ describe('The check: every problem listed, nothing saved unless clean', () => {
   it('an empty or non-YouTube link', () => {
     expect(problemsFor((t) => (t.Teams[1][11] = ''))).toContain('Teams, row 2: the YouTube link is empty.');
     expect(problemsFor((t) => (t.Teams[1][11] = 'https://example.com/video'))).toContain(
-      'Teams, row 2: "https://example.com/video" is not a YouTube link.'
+      'Teams, row 2: "https://example.com/video" is not a link to a YouTube video. Use the link to one video.'
     );
     expect(problemsFor((t) => (t.Teams[1][11] = 'https://youtu.be/aqz-KE-bpKQ'))).toEqual([]);
+  });
+
+  // Tab 4 bonus: links that aren't a single YouTube video get a message the
+  // student coordinator can pass on as it is.
+  it('a playlist link', () => {
+    const link = 'https://www.youtube.com/playlist?list=PLexample123';
+    expect(problemsFor((t) => (t.Teams[1][11] = link))).toContain(`Teams, row 2: "${link}" is a playlist. Use the link to one video.`);
+  });
+
+  it('a channel link', () => {
+    for (const link of [
+      'https://www.youtube.com/@ExampleTeam',
+      'https://www.youtube.com/channel/UCexample123',
+      'https://www.youtube.com/c/ExampleTeam',
+      'https://www.youtube.com/user/ExampleTeam',
+    ]) {
+      expect(problemsFor((t) => (t.Teams[1][11] = link))).toContain(
+        `Teams, row 2: "${link}" is a YouTube channel. Use the link to one video.`
+      );
+    }
+  });
+
+  it('a link missing https:// at the start', () => {
+    for (const link of ['www.youtube.com/watch?v=aqz-KE-bpKQ', 'youtube.com/watch?v=aqz-KE-bpKQ', 'youtu.be/aqz-KE-bpKQ']) {
+      expect(problemsFor((t) => (t.Teams[1][11] = link))).toContain(
+        `Teams, row 2: "${link}" is missing https:// at the start. Add it, or copy the link again from YouTube.`
+      );
+    }
+  });
+
+  it('accepted: youtu.be, Shorts, a timestamp, and a video opened from a playlist', () => {
+    for (const link of [
+      'https://youtu.be/aqz-KE-bpKQ',
+      'https://www.youtube.com/shorts/aqz-KE-bpKQ',
+      'https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=30s',
+      'https://youtu.be/aqz-KE-bpKQ?t=30',
+      'https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PLexample123',
+    ]) {
+      expect(problemsFor((t) => (t.Teams[1][11] = link))).toEqual([]);
+    }
+  });
+
+  it('capitals behave the same in the upload and on the judge screen', () => {
+    const links = [
+      'HTTPS://WWW.YOUTUBE.COM/WATCH?V=aqz-KE-bpKQ',
+      'https://www.YouTube.com/Watch?v=aqz-KE-bpKQ',
+      'HTTPS://YOUTU.BE/aqz-KE-bpKQ',
+      'https://www.youtube.com/SHORTS/aqz-KE-bpKQ',
+      'https://www.youtube.com/PLAYLIST?list=PLexample123',
+      'https://EXAMPLE.com/video',
+    ];
+    for (const link of links) {
+      const uploadAccepts = problemsFor((t) => (t.Teams[1][11] = link)).length === 0;
+      expect(uploadAccepts, link).toBe(youtubeId(link) !== null);
+    }
+    expect(problemsFor((t) => (t.Teams[1][11] = links[0]))).toEqual([]);
   });
 
   it('a team size that is not a whole number, and an empty college', () => {
@@ -269,5 +335,75 @@ describe('The pitch-day sheet still goes through the old upload', () => {
     const book = { Booths: [['Booth name', 'Track', 'Category']], Teams: [['Team name']], 'Round 1 Judges': [['Judge name']] };
     expect(isEhSheet(book)).toBe(false);
     expect(planUpload(book).problems.length).toBeGreaterThan(0);
+  });
+});
+
+// Before Dec 16: YouTube is asked whether each team's video plays inside the
+// app. These tests stand in for YouTube's answers; none calls YouTube.
+describe("The video check: every team's video must play inside the app", () => {
+  const teams = [
+    { name: 'Team Example 1', youtubeUrl: SAMPLE_VIDEO },
+    { name: 'Team Example 2', youtubeUrl: 'https://youtu.be/privateVid1' },
+    { name: 'Team Example 3', youtubeUrl: 'https://youtu.be/deletedVid1' },
+  ];
+  // YouTube's answer for each video, by the team's link as typed in the sheet.
+  const youtube = (answers: Record<string, number | 'offline'>) => async (url: string) => {
+    const asked = new URL(url).searchParams.get('url')!;
+    const link = Object.keys(answers).find((l) => oembedUrlFor(l) === url);
+    expect(asked).toMatch(/^https:\/\/www\.youtube\.com\/watch\?v=/);
+    const a = link ? answers[link] : undefined;
+    if (a === 'offline') throw new Error('fetch failed');
+    return a ?? 200;
+  };
+
+  it("asks YouTube's public oEmbed address about the one video, in YouTube's standard form", () => {
+    const asked = `https://www.youtube.com/oembed?url=${encodeURIComponent(SAMPLE_VIDEO)}&format=json`;
+    expect(oembedUrlFor(SAMPLE_VIDEO)).toBe(asked);
+    for (const same of [
+      'https://youtu.be/aqz-KE-bpKQ',
+      'HTTPS://WWW.YOUTUBE.COM/WATCH?V=aqz-KE-bpKQ',
+      'https://www.youtube.com/shorts/aqz-KE-bpKQ',
+      'https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=30s&list=PLexample123',
+    ])
+      expect(oembedUrlFor(same), same).toBe(asked);
+  });
+
+  it('what each answer means', () => {
+    expect(videoProblem('Team Example 1', 200)).toBeNull();
+    expect(videoProblem('Team Example 2', 401)).toBe(
+      "Team Example 2: the video is private or can't be played inside the app. Ask the team to make it Public or Unlisted and allow embedding."
+    );
+    expect(videoProblem('Team Example 2', 403)).toMatch(/private or can't be played inside the app/);
+    expect(videoProblem('Team Example 3', 404)).toBe(
+      "Team Example 3: the video can't be found (deleted, or a wrong link). Ask the team for a working link."
+    );
+    expect(videoProblem('Team Example 3', 400)).toMatch(/can't be found/);
+    expect(videoProblem('Team Example 1', 500)).toBe('unchecked');
+    expect(videoProblem('Team Example 1', 429)).toBe('unchecked');
+  });
+
+  it('the practice sheet\'s sample video passes', async () => {
+    const plan = planEhUpload(readXlsx(readFileSync(PRACTICE_SHEET_PATH)), 1);
+    const seen: string[] = [];
+    const r = await checkVideos(plan.teams, async (url) => {
+      seen.push(url);
+      return 200;
+    });
+    expect(r).toEqual({ problems: [], unchecked: [] });
+    expect(seen).toHaveLength(plan.teams.length);
+  });
+
+  it('lists every problem, naming each team', async () => {
+    const r = await checkVideos(teams, youtube({ 'https://youtu.be/privateVid1': 401, 'https://youtu.be/deletedVid1': 404 }));
+    expect(r.problems).toEqual([
+      "Team Example 2: the video is private or can't be played inside the app. Ask the team to make it Public or Unlisted and allow embedding.",
+      "Team Example 3: the video can't be found (deleted, or a wrong link). Ask the team for a working link.",
+    ]);
+    expect(r.unchecked).toEqual([]);
+  });
+
+  it('no connection, or no clear answer, never passes: those teams are listed as unchecked', async () => {
+    const r = await checkVideos(teams, youtube({ [SAMPLE_VIDEO]: 'offline', 'https://youtu.be/privateVid1': 503 }));
+    expect(r.unchecked).toEqual(['Team Example 1', 'Team Example 2']);
   });
 });

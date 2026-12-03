@@ -2,6 +2,7 @@ import React from 'react';
 import { ExternalLink, FileText, PlayCircle } from 'lucide-react';
 import { embedUrl, summaryCards, youtubeId, type EhEntry, type SummaryCard } from '../services/pitchVideo';
 import type { Round1Section } from '../services/ehUpload';
+import { TAC_INBOX, TacEmail } from './JudgeShell';
 
 // EH Round 1 judge screen, below the Rubric band (Steph's Canva laptop
 // layout, Session 3):
@@ -13,7 +14,7 @@ import type { Round1Section } from '../services/ehUpload';
 // Judges never see college or team size: the entry has neither.
 
 export const CARDS_BESIDE_VIDEO = 2;
-const INBOX = 'TAC-PM@tidalits.com';
+export const VIDEO_HELP = `Video not playing? Try "Open on YouTube", or contact the TAC team at ${TAC_INBOX}.`;
 
 const Card: React.FC<{ card: SummaryCard }> = ({ card }) => (
   <article
@@ -48,7 +49,7 @@ const Video: React.FC<{ teamName: string; url: string }> = ({ teamName, url }) =
         </div>
       ) : (
         <p role="alert" className="text-sm text-tac-gold-200 bg-tac-ink-900 border border-tac-gold-800 rounded-sm p-3">
-          This team's video link isn't working here. Try "Open on YouTube", or contact the TAC team at {INBOX}.
+          This team's video link isn't working here. Try "Open on YouTube", or contact the TAC team at <TacEmail />.
         </p>
       )}
       {url && (
@@ -60,6 +61,13 @@ const Video: React.FC<{ teamName: string; url: string }> = ({ teamName, url }) =
         >
           Open on YouTube <ExternalLink className="w-3 h-3" />
         </a>
+      )}
+      {/* The app can't see errors YouTube shows inside its player (a private
+          or deleted video), so the way forward is always on screen. */}
+      {id && (
+        <p className="text-xs text-tac-stone-400">
+          Video not playing? Try "Open on YouTube", or contact the TAC team at <TacEmail />.
+        </p>
       )}
     </section>
   );
@@ -87,7 +95,7 @@ export const PitchPanels: React.FC<{
   if (entry === null)
     return (
       <p className="text-sm text-tac-stone-300 text-center bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-4">
-        No pitch video or written summary for this team yet. Contact the TAC team at {INBOX}.
+        No pitch video or written summary for this team yet. Contact the TAC team at <TacEmail />.
       </p>
     );
 

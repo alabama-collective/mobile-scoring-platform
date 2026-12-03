@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { formatCentral } from '../services/closeTime';
 import { countdownFor, type Countdown, type CountdownTone } from '../services/countdown';
 import { PitchPanels } from './PitchPanels';
+import { TAC_INBOX } from './JudgeShell';
 import { useWideScreen } from '../hooks/useWideScreen';
 import type { EhEntry } from '../services/pitchVideo';
 import type { Round1Section } from '../services/ehUpload';
@@ -574,7 +575,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       : !submissionReceipt
       ? null
       : sendState === 'failed'
-      ? { tone: 'bad', text: 'Not saved. Show this screen to staff.' }
+      ? { tone: 'bad', text: `Not saved. Contact the TAC team at ${TAC_INBOX}.` }
       : {
           tone: 'ok',
           text: pinSubmitted ? `Saved: Submitted, ${submissionReceipt.rawTotal}/${maxPossible}` : 'Saved: Draft',

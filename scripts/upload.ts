@@ -13,8 +13,10 @@
 //   npm run competition:upload -- --file "<the .xlsx file>"
 //
 // The sheet is the Google Sheet downloaded with File, Download, Microsoft
-// Excel (.xlsx). It is checked first, and every problem is listed. Nothing is
-// uploaded unless the whole sheet is clean, and only into an empty
+// Excel (.xlsx). It is checked first, and every problem is listed. For the EH
+// sheet, YouTube is also asked whether each team's video plays inside the app
+// (needs an internet connection). Nothing is uploaded unless the whole sheet
+// is clean, and only into an empty
 // competition (run the reset first). Finale judges, floor support viewers,
 // rubrics and the Give Classic region are not touched.
 //
@@ -43,7 +45,7 @@ import {
 } from 'firebase/firestore';
 import { COMPETITION_DOC_ID, STAFF_EMAIL, firebaseConfig } from '../src/config/firebase';
 import { applyUpload, planUpload } from '../src/services/bulkUpload';
-import { ehUploadWrites, isEhSheet, planEhUpload } from '../src/services/ehUpload';
+import { checkVideos, ehUploadWrites, isEhSheet, planEhUpload } from '../src/services/ehUpload';
 import { boothList, isFinaleJudge } from '../src/services/booths';
 import type { Competition } from '../src/types';
 import { readXlsx } from './xlsx';
@@ -263,9 +265,27 @@ const uploadEh = async (book: Record<string, string[][]>, opts: { emulator: bool
     console.log('\nWorth a look (these do not stop the upload):');
     plan.notes.forEach((n) => console.log(`  - ${n}`));
   }
+
+  // ---- 1b. Check every team's video plays inside the app. ----
+  // The sheet check only sees a link's shape; YouTube says whether the video
+  // is private, deleted, wrong, or has embedding turned off.
+  console.log(`\nChecking ${plan.teams.length} team video(s) with YouTube...`);
+  const videos = await checkVideos(plan.teams, async (url) => (await fetch(url, { signal: AbortSignal.timeout(15000) })).status);
+  if (videos.problems.length) {
+    console.log(`\nFound ${videos.problems.length} video problem(s):`);
+    videos.problems.forEach((p, i) => console.log(`  ${i + 1}. ${p}`));
+    console.log('\nFix the links in the Google Sheet, download it again as .xlsx, and run this again.');
+    fail('some videos will not play inside the app. Nothing was uploaded.');
+  }
+  if (videos.unchecked.length)
+    fail(
+      `couldn't check the videos for ${videos.unchecked.join(', ')} (no connection, or YouTube didn't answer). ` +
+        'Check the internet connection and run this again. Nothing was uploaded.'
+    );
+
   console.log(
     `\nThe EH Round 1 sheet has no problems: ${plan.teams.length} teams, ${plan.sections.length} written sections, ` +
-      `${plan.challenges.length} challenges and ${plan.judges.length} Round 1 judges.`
+      `${plan.challenges.length} challenges and ${plan.judges.length} Round 1 judges. Every video plays inside the app.`
   );
   if (opts.checkOnly) {
     console.log('Nothing was uploaded, because you used --check. Run it again without --check to upload.');

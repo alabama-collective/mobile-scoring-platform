@@ -113,7 +113,8 @@ describe('Judge screen in a PIN round: auto-save', () => {
     expect(bar()).toContain('Saved: Draft');
     cloudState = { ...cloudState, sends: { [last().id]: 'failed' } };
     rerender();
-    expect(bar()).toContain('Not saved. Show this screen to staff.');
+    // PIN rounds: judges may be remote, so the same TAC address as every judge message.
+    expect(bar()).toContain('Not saved. Contact the TAC team at TAC-PM@tidalits.com.');
   });
 
   it('9b. with no connection it says the save goes when the connection is back', () => {

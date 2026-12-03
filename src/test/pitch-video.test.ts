@@ -12,6 +12,13 @@ describe('youtubeId reads the video id from a YouTube link', () => {
     ['https://www.youtube.com/embed/aqz-KE-bpKQ', 'aqz-KE-bpKQ'],
     ['https://www.youtube.com/live/aqz-KE-bpKQ', 'aqz-KE-bpKQ'],
     ['  https://youtu.be/aqz-KE-bpKQ  ', 'aqz-KE-bpKQ'],
+    // Capitals in the address (not in the video id, which is case-sensitive).
+    ['HTTPS://WWW.YOUTUBE.COM/WATCH?V=aqz-KE-bpKQ', 'aqz-KE-bpKQ'],
+    ['https://www.YouTube.com/Watch?v=aqz-KE-bpKQ', 'aqz-KE-bpKQ'],
+    ['https://www.youtube.com/SHORTS/aqz-KE-bpKQ', 'aqz-KE-bpKQ'],
+    // A timestamp, or a video opened from a playlist: the one video, from the start.
+    ['https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=30s', 'aqz-KE-bpKQ'],
+    ['https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PLexample123', 'aqz-KE-bpKQ'],
   ])('%s', (url, id) => {
     expect(youtubeId(url)).toBe(id);
   });
@@ -23,6 +30,8 @@ describe('youtubeId reads the video id from a YouTube link', () => {
     'https://youtube.com.example.com/watch?v=aqz-KE-bpKQ',
     'https://www.youtube.com/watch',
     'https://www.youtube.com/channel/abcdefgh',
+    'https://www.youtube.com/playlist?list=PLexample123',
+    'www.youtube.com/watch?v=aqz-KE-bpKQ',
     'javascript:alert(1)',
   ])('null for %j', (url) => {
     expect(youtubeId(url)).toBeNull();
