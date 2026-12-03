@@ -13,7 +13,8 @@
     "scores:export": "tsx scripts/scores.ts export",
     "scores:clear": "tsx scripts/scores.ts clear",
     "competition:reset": "tsx scripts/scores.ts reset",
-    "competition:upload": "tsx scripts/upload.ts"
+    "competition:upload": "tsx scripts/upload.ts",
+    "practice:sheet": "tsx scripts/practice-sheet.ts"
   },
   "dependencies": {
     "firebase": "^13.0.0",

@@ -224,6 +224,22 @@ service cloud.firestore {
       return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
     }
 
+    // EH Round 1 teams and written sections (docs/eh-round1-data-design.md).
+    // A team's entry (challenge, YouTube link, sections) can be read by any
+    // signed-in device, as the competition record can; only staff (the bulk
+    // upload) write it. College and team size live in entriesPrivate, staff
+    // only, because the rules can hide a whole record but not one field.
+    match /entries/{teamId} {
+      allow read: if signedIn();
+      allow create, update: if isStaff()
+        && request.resource.data.keys().hasOnly(['challenge', 'youtubeUrl', 'sections', 'updatedAt'])
+        && request.resource.data.sections is map;
+      allow delete: if isStaff();
+    }
+    match /entriesPrivate/{teamId} {
+      allow read, write: if isStaff();
+    }
+
     // EH Round 1: the round's own record holds its close time and the grace
     // period (graceUntil: judge id -> time), each stored once. Every signed-in
     // device may read it (the judges' countdown); only staff set it.
