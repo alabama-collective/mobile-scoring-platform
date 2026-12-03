@@ -2,8 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Clock, Lock, UserCheck } from 'lucide-react';
 import type { Competition, Judge, Round } from '../types';
 import { isFinaleJudge } from '../services/booths';
-import { cleanPinInput, isValidPin } from '../services/judgePins';
-import type { PinSignInResult } from '../services/cloud';
+import { cleanPinInput, isValidPin, type PinSignInResult } from '../services/judgePins';
 
 const BRAND = `${import.meta.env.BASE_URL}brand/`;
 
@@ -119,6 +118,18 @@ const ContactLine: React.FC<{ lead: string }> = ({ lead }) => (
   </>
 );
 
+// A browser signed in as staff shares that sign-in with every tab, so it can
+// never sign in as a judge. Shown instead of the name list, and if a PIN try
+// finds it. Never shown as a locked name.
+export const STAFF_BROWSER_NOTICE = 'This browser is signed in as staff. Open the judge link in a private window.';
+
+export const StaffBrowserNotice: React.FC = () => (
+  <div role="alert" className="max-w-xl mx-auto bg-tac-ink-800 border border-tac-gold-800 rounded-sm p-6 text-center space-y-2">
+    <UserCheck className="w-8 h-8 text-tac-gold-500 mx-auto" />
+    <p className="text-sm font-semibold text-white">{STAFF_BROWSER_NOTICE}</p>
+  </div>
+);
+
 // While the phone checks whether it is already signed in, so the PIN screen
 // does not flash up for a judge who is.
 export const CheckingSignIn: React.FC = () => (
@@ -188,6 +199,7 @@ export const JudgePinEntry: React.FC<{
           {result === 'wrong' && <ContactLine lead="That PIN doesn't match." />}
           {locked && <ContactLine lead="This name is locked after 5 wrong tries." />}
           {result === 'offline' && 'No connection. Try again when the phone has signal.'}
+          {result === 'not-judge-device' && STAFF_BROWSER_NOTICE}
           {result === 'error' && 'Something went wrong. Try again.'}
         </p>
       )}

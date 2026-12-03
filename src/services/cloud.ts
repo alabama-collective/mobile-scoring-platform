@@ -50,7 +50,7 @@ import { INITIAL_COMPETITION } from '../data/seedData';
 import type { Competition, JudgeScoreSubmission } from '../types';
 import { applyFinaleTimer, setFinaleTimerSender, type FinaleTimer } from './finaleTimer';
 import { normalizeEmail, type StatusMark, type ViewerScope } from './floorStatus';
-import { isValidPin } from './judgePins';
+import { isOfflineError, isValidPin, runPinSignIn, type PinSignInResult } from './judgePins';
 import { judgeScoreQueries, scoreWrite, statusChanges, type ScoreQuery, type StatusRecordFields } from './judgeScores';
 
 export type SendState = 'sending' | 'sent' | 'failed';
@@ -84,7 +84,7 @@ export interface JudgeSession {
   roundId: string;
 }
 
-export type PinSignInResult = 'ok' | 'wrong' | 'locked' | 'offline' | 'error';
+export type { PinSignInResult } from './judgePins';
 
 let state: CloudState = {
   enabled: false,
@@ -773,60 +773,38 @@ export const setPinRound = async (roundId: string, on: boolean): Promise<boolean
 
 // ---- EH Round 1 judge PIN sign in (docs/eh-round1-data-design.md) ---------
 
-const MAX_TRIES = 5;
-
-const errorCode = (e: unknown): string => (e as { code?: string })?.code || '';
-const isOffline = (e: unknown) => {
-  const code = errorCode(e);
-  return code.includes('unavailable') || code.includes('network') || code.includes('deadline-exceeded');
-};
-const isRefused = (e: unknown) => errorCode(e).includes('permission-denied');
-
-// Signing in, in two steps. Both use a transaction with writes only, so a try
-// made with no signal is refused straight away, never queued and sent later.
+// Signing in, in two steps (the rule is runPinSignIn in judgePins.ts). Both
+// steps use a transaction with writes only, so a try made with no signal is
+// refused straight away, never queued and sent later.
 //
-// Step 1 saves the try. The phone cannot read the try count (staff only), so
-// it offers count 1, then 2, up to 5, and the database accepts only the one
-// that is exactly 1 more than before. A refused write changes nothing and is
-// not counted. If all 5 are refused, the name is already locked.
-//
-// Step 2 opens the session and, in the same write, sets the count back to 0
-// and clears the guess. The database allows it only if the guess matches.
+// A browser signed in as staff is not a judge's phone: the rules refuse
+// every try from it, so it sends none (runPinSignIn returns
+// 'not-judge-device'), and it never reports a locked name.
 export const judgePinSignIn = async (judgeId: string, roundId: string, pin: string): Promise<PinSignInResult> => {
   if (!db || !user || !isValidPin(pin)) return 'error';
   const uid = user.uid;
+  const isJudgeDevice = user.isAnonymous && !state.isStaff;
   try {
     // The reset in step 2 needs this phone to have no session yet.
-    if (state.judgeSession) await deleteDoc(judgeSessionRef(uid));
-
-    let saved = 0;
-    for (let n = 1; n <= MAX_TRIES && !saved; n++) {
-      try {
-        await runTransaction(db, async (t) => {
-          t.set(pinAttemptRef(judgeId), { count: n, guess: String(pin), uid, at: serverTimestamp() });
-        });
-        saved = n;
-      } catch (e) {
-        if (!isRefused(e)) throw e;
-      }
-    }
-    if (!saved) return 'locked';
-
-    try {
-      await runTransaction(db, async (t) => {
-        t.set(judgeSessionRef(uid), { judgeId, roundId, startedAt: serverTimestamp() });
-        t.update(pinAttemptRef(judgeId), { count: 0, guess: '' });
-      });
-      return 'ok';
-    } catch (e) {
-      if (!isRefused(e)) throw e;
-      return saved >= MAX_TRIES ? 'locked' : 'wrong';
-    }
+    if (isJudgeDevice && state.judgeSession) await deleteDoc(judgeSessionRef(uid));
   } catch (e) {
-    if (isOffline(e)) return 'offline';
+    if (isOfflineError(e)) return 'offline';
     setState({ error: plainMessage(e) });
     return 'error';
   }
+  return runPinSignIn({
+    isJudgeDevice,
+    saveTry: (n) =>
+      runTransaction(db!, async (t) => {
+        t.set(pinAttemptRef(judgeId), { count: n, guess: String(pin), uid, at: serverTimestamp() });
+      }),
+    openSession: () =>
+      runTransaction(db!, async (t) => {
+        t.set(judgeSessionRef(uid), { judgeId, roundId, startedAt: serverTimestamp() });
+        t.update(pinAttemptRef(judgeId), { count: 0, guess: '' });
+      }),
+    onError: (e) => setState({ error: plainMessage(e) }),
+  });
 };
 
 // Signing out deletes this phone's session. The judge returns to the name list.

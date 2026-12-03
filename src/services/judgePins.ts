@@ -21,3 +21,65 @@ export const sameName = (a: string, b: string): boolean => {
   const key = (n: string) => n.trim().replace(/\s+/g, ' ').toLowerCase();
   return key(a) === key(b);
 };
+
+// ---- Signing in with a PIN (docs/eh-round1-data-design.md, "Signing in, in two steps")
+
+// 'not-judge-device': this browser is signed in as staff (or anything other
+// than a judge's phone). The rules refuse every try from it, so none is sent,
+// and it is never reported as a locked name.
+export type PinSignInResult = 'ok' | 'wrong' | 'locked' | 'not-judge-device' | 'offline' | 'error';
+
+// Five wrong tries lock a name.
+export const MAX_PIN_TRIES = 5;
+
+const errorCode = (e: unknown): string => (e as { code?: string })?.code || '';
+// The database refused the write (the rules said no).
+export const isRefusedError = (e: unknown): boolean => errorCode(e).includes('permission-denied');
+// No connection: the write never reached a decision.
+export const isOfflineError = (e: unknown): boolean => {
+  const code = errorCode(e);
+  return code.includes('unavailable') || code.includes('network') || code.includes('deadline-exceeded');
+};
+
+// The two steps, with the database calls passed in so the rule can be tested.
+// - saveTry(n): record a try with count n. Resolves if accepted; throws if not.
+// - openSession(): open the session (resets the count). Resolves or throws.
+//
+// The phone cannot read the try count, so it offers count 1, then 2, up to 5;
+// only the next count is accepted, and a refused write is not counted.
+//
+// "locked" is reported in exactly two cases:
+// 1. On a judge's device, the database refuses all 5 counts.
+// 2. The 5th wrong try: the try saved as count 5 and the session was refused,
+//    so the database has just recorded the lock.
+export const runPinSignIn = async (opts: {
+  isJudgeDevice: boolean;
+  saveTry: (count: number) => Promise<void>;
+  openSession: () => Promise<void>;
+  onError?: (e: unknown) => void;
+}): Promise<PinSignInResult> => {
+  if (!opts.isJudgeDevice) return 'not-judge-device';
+  try {
+    let saved = 0;
+    for (let n = 1; n <= MAX_PIN_TRIES && !saved; n++) {
+      try {
+        await opts.saveTry(n);
+        saved = n;
+      } catch (e) {
+        if (!isRefusedError(e)) throw e;
+      }
+    }
+    if (!saved) return 'locked';
+    try {
+      await opts.openSession();
+      return 'ok';
+    } catch (e) {
+      if (!isRefusedError(e)) throw e;
+      return saved >= MAX_PIN_TRIES ? 'locked' : 'wrong';
+    }
+  } catch (e) {
+    if (isOfflineError(e)) return 'offline';
+    opts.onError?.(e);
+    return 'error';
+  }
+};

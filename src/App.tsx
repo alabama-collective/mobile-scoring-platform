@@ -26,6 +26,7 @@ import {
   RoundPicker,
   JudgePinEntry,
   CheckingSignIn,
+  StaffBrowserNotice,
 } from './components/JudgeShell';
 import { Header } from './components/Header';
 import { RoundManager } from './components/RoundManager';
@@ -311,7 +312,9 @@ export const App: React.FC = () => {
       void judgePinSignOut();
     };
     let body: React.ReactNode;
-    if (session === undefined) body = <CheckingSignIn />;
+    // Staff share this browser's sign-in with every tab: no PIN can work here.
+    if (cloud.isStaff) body = <StaffBrowserNotice />;
+    else if (session === undefined) body = <CheckingSignIn />;
     else if (sessionJudge)
       body = (
         <JudgeScoringPortal

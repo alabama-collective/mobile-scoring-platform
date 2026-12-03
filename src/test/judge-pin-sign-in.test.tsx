@@ -257,4 +257,81 @@ describe('Judge PIN sign-in screen', () => {
     expect(screen.getByText('Checking sign-in…')).toBeInTheDocument();
     expect(screen.queryByText('Who are you?')).not.toBeInTheDocument();
   });
+
+  // ---- Staff unlock, then sign in (the "still locked after unlock" bug) ----
+
+  const tapJudgeB = () => fireEvent.click(screen.getByRole('button', { name: 'Judge B' }));
+  const STAFF_NOTICE = 'This browser is signed in as staff. Open the judge link in a private window.';
+
+  it('7. after staff unlock, picking Judge B again gives a fresh PIN box, and 0000 signs in', async () => {
+    judgePinSignIn.mockResolvedValueOnce('locked');
+    const view = render(<App />);
+    tapJudgeB();
+    typePin('1234');
+    fireEvent.click(signInButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(LOCKED_MESSAGE);
+    expect(pinInput()).toBeDisabled();
+
+    // Staff press Unlock on the admin page: the next try works.
+    judgePinSignIn.mockResolvedValueOnce('ok');
+    fireEvent.click(screen.getByRole('button', { name: 'Not you? Pick another name' }));
+    tapJudgeB();
+    expect(screen.getByText('Hi, Judge B')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(pinInput()).toBeEnabled();
+    expect(pinInput().value).toBe('');
+
+    typePin(PIN);
+    fireEvent.click(signInButton());
+    await waitFor(() => expect(judgePinSignIn).toHaveBeenLastCalledWith('judge-b', ROUND, PIN));
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-b', roundId: ROUND } });
+    view.rerender(<App />);
+    expect(screen.getByRole('button', { name: /Submit Score/ })).toBeInTheDocument();
+  });
+
+  it('8. after staff unlock, a refreshed page has no locked message before typing, and 0000 signs in', async () => {
+    judgePinSignIn.mockResolvedValueOnce('locked');
+    const first = render(<App />);
+    tapJudgeB();
+    typePin('1234');
+    fireEvent.click(signInButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(LOCKED_MESSAGE);
+    first.unmount();
+
+    // A refresh: a fresh page. Nothing about the lock was kept on the device.
+    judgePinSignIn.mockResolvedValueOnce('ok');
+    const view = render(<App />);
+    tapJudgeB();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(pinInput()).toBeEnabled();
+    typePin(PIN);
+    fireEvent.click(signInButton());
+    await waitFor(() => expect(judgePinSignIn).toHaveBeenLastCalledWith('judge-b', ROUND, PIN));
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-b', roundId: ROUND } });
+    view.rerender(<App />);
+    expect(screen.getByRole('button', { name: /Submit Score/ })).toBeInTheDocument();
+  });
+
+  it('9b. a browser signed in as staff shows the staff notice, no name list, and sends no PIN try', () => {
+    cloudState = baseCloud({ isStaff: true, judgeSession: null });
+    render(<App />);
+    expect(screen.getByRole('alert')).toHaveTextContent(STAFF_NOTICE);
+    expect(screen.queryByText('Who are you?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Judge B' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('PIN')).not.toBeInTheDocument();
+    expect(screen.queryByText(/locked/)).not.toBeInTheDocument();
+    expect(judgePinSignIn).not.toHaveBeenCalled();
+  });
+
+  it('10. if a PIN try finds a staff sign-in, the screen shows the staff notice, never "locked", and the box stays on', async () => {
+    judgePinSignIn.mockResolvedValueOnce('not-judge-device');
+    render(<App />);
+    tapJudgeB();
+    typePin(PIN);
+    fireEvent.click(signInButton());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(STAFF_NOTICE);
+    expect(alert).not.toHaveTextContent(/locked/);
+    expect(pinInput()).toBeEnabled();
+  });
 });
