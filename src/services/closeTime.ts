@@ -64,3 +64,13 @@ export const formatCentral = (iso: string): string =>
     minute: '2-digit',
     hour12: true,
   }).format(new Date(iso))} CT`;
+
+// The grace period ends the day after the close time, at 11:59 PM Central
+// (docs/eh-round1-data-design.md, "Key dates"): Jan 5, 5:00 PM CT gives
+// Wed Jan 6, 11:59 PM CT, which is 2027-01-07T05:59:00.000Z.
+export const graceEndFor = (closeAtIso: string): string => {
+  const { date } = utcToCentral(closeAtIso);
+  const [y, m, d] = date.split('-').map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+  return centralToUtc(next, '23:59')!;
+};

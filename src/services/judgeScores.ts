@@ -1,7 +1,8 @@
 // EH Round 1 (docs/eh-round1-data-design.md, "Scores follow the judge, not the
 // device"). Plain functions with no database, so they can be tested. cloud.ts
 // does the reading and writing.
-import type { JudgeScoreSubmission, Round } from '../types';
+import type { Competition, JudgeScoreSubmission, Round } from '../types';
+import { teamsForJudge } from './booths';
 import { isSubmittedScore } from './scoring';
 
 // What a floor-board mark holds: that a judge has scored a team, never the score.
@@ -134,3 +135,28 @@ export const scoresForRubric = (round: Round, scores: Record<string, number>) =>
   const rawTotal = Object.values(kept).reduce((a, v) => a + (v || 0), 0);
   return { scores: kept, rawTotal };
 };
+
+// ---- Grace period (docs/eh-round1-data-design.md) ---------------------------
+
+// The judges on the round's list who have not finished when staff press the
+// grace button: fewer submitted scores than the teams they judge. Drafts do
+// not count as finished. A judge with no teams has nothing to finish.
+export const judgesNeedingGrace = (opts: {
+  comp: Competition;
+  round: Round;
+  listIds: string[];
+  subs: JudgeScoreSubmission[];
+}): { id: string; name: string }[] =>
+  opts.comp.judges
+    .filter((j) => opts.listIds.includes(j.id))
+    .filter((j) => {
+      const teams = teamsForJudge(opts.comp, opts.round, j).map((t) => t.id);
+      if (teams.length === 0) return false;
+      const done = new Set(
+        opts.subs
+          .filter((s) => s.roundId === opts.round.id && s.judgeId === j.id && isSubmittedScore(s) && teams.includes(s.teamId))
+          .map((s) => s.teamId)
+      );
+      return done.size < teams.length;
+    })
+    .map((j) => ({ id: j.id, name: j.name }));

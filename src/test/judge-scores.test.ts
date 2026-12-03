@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   judgeScoreQueries,
+  judgesNeedingGrace,
   nextScoreState,
   pinRoundSetupWarnings,
   rubricLimitsFor,
@@ -12,7 +13,7 @@ import {
 import { computeTeamSummaries, exportScoreRows, isSubmittedScore } from '../services/scoring';
 import { missingScores } from '../services/finalists';
 import { storageService } from '../services/storageService';
-import type { JudgeScoreSubmission, Round } from '../types';
+import type { Competition, JudgeScoreSubmission, Round } from '../types';
 
 // EH Round 1 (docs/eh-round1-data-design.md, "Scores follow the judge, not the
 // device"): which scores a phone saves and reads, and that only submitted
@@ -248,5 +249,45 @@ describe('A PIN-round save keeps only the rubric’s categories', () => {
     expect(pin.rawTotal).toBe(4);
     const other = storageService.submitJudgeScore({ ...base, teamId: 'team-3', scores: { [first.id]: 4, gone: 9 } });
     expect(other.scores).toEqual({ [first.id]: 4, gone: 9 });
+  });
+});
+
+describe('judgesNeedingGrace: who has not finished when staff press the button', () => {
+  const round = roundWith(2);
+  const comp = {
+    judges: [
+      { id: 'judge-a', name: 'Judge A', boothAssigned: 'Booth 1' },
+      { id: 'judge-b', name: 'Judge B', boothAssigned: 'Booth 1' },
+      { id: 'judge-c', name: 'Judge C', boothAssigned: 'Booth 1' },
+      { id: 'judge-d', name: 'Judge D' },
+      { id: 'judge-e', name: 'Judge E', boothAssigned: 'Booth 1' },
+    ],
+    teams: [
+      { id: 'team-example-1', name: 'Team Example 1', boothCategory: 'Booth 1' },
+      { id: 'team-example-2', name: 'Team Example 2', boothCategory: 'Booth 1' },
+    ],
+    rounds: [round],
+  } as unknown as Competition;
+  const sub = (judgeId: string, teamId: string, state: 'draft' | 'submitted') =>
+    ({ id: `${round.id}__${teamId}__${judgeId}`, roundId: round.id, judgeId, teamId, state, scores: {}, rawTotal: 0 }) as unknown as JudgeScoreSubmission;
+  const subs = [
+    sub('judge-a', 'team-example-1', 'submitted'),
+    sub('judge-a', 'team-example-2', 'submitted'),
+    sub('judge-b', 'team-example-1', 'submitted'),
+    sub('judge-b', 'team-example-2', 'draft'),
+    sub('judge-c', 'team-example-1', 'submitted'),
+    sub('judge-e', 'team-example-1', 'submitted'),
+  ];
+  const listIds = ['judge-a', 'judge-b', 'judge-c', 'judge-d'];
+
+  it('includes a judge with a draft or an unscored team; leaves out finished judges, judges with no teams, and judges not on the list', () => {
+    expect(judgesNeedingGrace({ comp, round, listIds, subs })).toEqual([
+      { id: 'judge-b', name: 'Judge B' },
+      { id: 'judge-c', name: 'Judge C' },
+    ]);
+  });
+
+  it('is empty when everyone has finished', () => {
+    expect(judgesNeedingGrace({ comp, round, listIds: ['judge-a'], subs })).toEqual([]);
   });
 });

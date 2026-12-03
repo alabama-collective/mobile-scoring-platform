@@ -16,7 +16,10 @@ import {
   writeRubricLimits,
   watchRoundRecord,
   setRoundCloseAt,
+  startGrace,
+  endGrace,
 } from './services/cloud';
+import { judgesNeedingGrace } from './services/judgeScores';
 import { RoundJudgePins } from './components/RoundJudgePins';
 import { round1Judges } from './services/judgePins';
 import { isSubmittedScore } from './services/scoring';
@@ -510,6 +513,29 @@ export const App: React.FC = () => {
               onRenameBooth={handleRenameBooth}
               onBoothDetails={handleBoothDetails}
               competition={competition}
+              grace={
+                // EH Round 1 grace period: PIN rounds with a close time set.
+                cloud.enabled &&
+                activeRound &&
+                activeRound.roundType !== 'finale' &&
+                cloud.pinRounds?.[activeRound.id] &&
+                cloud.roundCloseAt?.[activeRound.id]
+                  ? {
+                      closeAt: cloud.roundCloseAt[activeRound.id]!,
+                      graces: cloud.roundGrace ?? {},
+                      judgeNames: Object.fromEntries(competition.judges.map((j) => [j.id, j.name])),
+                      needing: () =>
+                        judgesNeedingGrace({
+                          comp: competition,
+                          round: activeRound,
+                          listIds: Object.keys(cloud.roundPins ?? {}),
+                          subs: storageService.getAllSubmissions(),
+                        }),
+                      onStart: (ids, until) => startGrace(activeRound.id, ids, until),
+                      onEnd: (ids) => endGrace(activeRound.id, ids),
+                    }
+                  : undefined
+              }
             />
 
             {/* EH Round 1 judge PINs (docs/eh-round1-data-design.md) */}

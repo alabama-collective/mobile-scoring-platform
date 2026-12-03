@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { BoothDetails, Competition, Round, RoundStatus } from '../types';
 import { storageService } from '../services/storageService';
 import { boothDetails, boothInUseMessage, boothUsage } from '../services/booths';
-import { Play, Copy, CheckCircle2, Lock, Tag, Pencil } from 'lucide-react';
+import { Play, Copy, CheckCircle2, Lock, Tag, Pencil, Hourglass } from 'lucide-react';
+import { formatCentral, graceEndFor } from '../services/closeTime';
 
 interface RoundManagerProps {
   rounds: Round[];
@@ -15,7 +16,22 @@ interface RoundManagerProps {
   onRenameBooth?: (from: string, to: string) => void;
   onBoothDetails?: (booth: string, details: BoothDetails) => void;
   competition?: Competition;
+  // EH Round 1 grace period (PIN rounds with a close time only).
+  grace?: GraceControls;
 }
+
+export interface GraceControls {
+  closeAt: string;                 // the round's close time (UTC)
+  graces: Record<string, string>;  // judge id -> graceUntil (UTC)
+  judgeNames: Record<string, string>;
+  // The judges who have not submitted every team, worked out when pressed.
+  needing: () => { id: string; name: string }[];
+  onStart: (judgeIds: string[], untilIso: string) => Promise<boolean> | boolean;
+  onEnd: (judgeIds: string[]) => Promise<boolean> | boolean;
+}
+
+export const GRACE_CLOSE_WARNING =
+  'A grace period is on. Judges with grace can\'t save once the round is closed. Close the round anyway?';
 
 // A booth's category and location. Saved when the field loses focus.
 const BoothDetailInputs: React.FC<{ booth: string; details: BoothDetails; onSave: (d: BoothDetails) => void }> = ({
@@ -67,8 +83,46 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
   onRenameBooth,
   onBoothDetails,
   competition,
+  grace,
 }) => {
   const activeRound = rounds.find((r) => r.id === activeRoundId) || rounds[0];
+
+  // Grace period. The clock ticks so the button turns on once the close time
+  // passes, and "on" ends by itself at the grace time.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!grace) return undefined;
+    const t = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(t);
+  }, [grace]);
+  const [graceMessage, setGraceMessage] = useState('');
+  const activeGraces = grace ? Object.entries(grace.graces).filter(([, iso]) => Date.parse(iso) > now) : [];
+  const graceOn = activeGraces.length > 0;
+  const afterClose = !!grace && now >= Date.parse(grace.closeAt);
+
+  const pressGrace = async () => {
+    if (!grace) return;
+    if (graceOn) {
+      if (!window.confirm('End the grace period now? Judges with grace will not be able to save.')) return;
+      const ok = await grace.onEnd(Object.keys(grace.graces));
+      setGraceMessage(ok ? 'Grace period ended.' : 'The database did not save that.');
+      return;
+    }
+    const needing = grace.needing();
+    if (needing.length === 0) {
+      setGraceMessage('Every judge has submitted every team. No grace period needed.');
+      return;
+    }
+    const until = graceEndFor(grace.closeAt);
+    const names = needing.map((j) => j.name).join(', ');
+    const judges = needing.length === 1 ? '1 judge' : `${needing.length} judges`;
+    if (!window.confirm(`Give ${judges} until ${formatCentral(until)} to finish? ${names}.`)) return;
+    const ok = await grace.onStart(
+      needing.map((j) => j.id),
+      until
+    );
+    setGraceMessage(ok ? `Grace period on for ${names} until ${formatCentral(until)}.` : 'The database did not save that.');
+  };
   // MSP-57: whether anyone has scored this round yet
   const hasScores = !!activeRound && storageService.roundHasScores(activeRound.id);
   const { round1, round2 } = storageService.findRound1And2(rounds);
@@ -93,6 +147,8 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
 
   const handleStatusChange = (status: RoundStatus) => {
     if (!activeRound) return;
+    // Closing the round ends any grace period too (the rules need it live).
+    if (status === 'completed' && graceOn && !window.confirm(GRACE_CLOSE_WARNING)) return;
     if (status === 'live') {
       const confirmOpen = window.confirm(
         `Are you sure you want to set "${activeRound.name}" to LIVE? This will lock the scoring rubric against further modifications while judges are scoring.`
@@ -280,8 +336,42 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>Close Round</span>
               </button>
+
+              {grace && (
+                <button
+                  onClick={pressGrace}
+                  disabled={!graceOn && (!afterClose || activeRound.status !== 'live')}
+                  className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xs text-xs font-bold transition-colors ${
+                    graceOn
+                      ? 'bg-yellow-400 text-tac-ink-950 hover:bg-yellow-300'
+                      : 'bg-yellow-500/90 text-tac-ink-950 hover:bg-yellow-400 disabled:bg-tac-ink-800 disabled:text-yellow-700 disabled:border disabled:border-yellow-900 disabled:cursor-not-allowed'
+                  }`}
+                >
+                  <Hourglass className="w-3.5 h-3.5" />
+                  <span>{graceOn ? 'End grace period' : 'Grace period'}</span>
+                </button>
+              )}
             </div>
           </div>
+
+          {grace && (
+            <div aria-label="Grace period status" className="text-xs text-yellow-300 space-y-1">
+              {graceOn ? (
+                <p>
+                  Grace period on for{' '}
+                  {activeGraces.map(([id]) => grace.judgeNames[id] ?? id).join(', ')} until{' '}
+                  {formatCentral(activeGraces[0][1])}.
+                </p>
+              ) : !afterClose ? (
+                <p className="text-tac-stone-400">
+                  Grace period is available after the close time, {formatCentral(grace.closeAt)}.
+                </p>
+              ) : activeRound.status !== 'live' ? (
+                <p className="text-tac-stone-400">Open the round to give a grace period.</p>
+              ) : null}
+              {graceMessage && <p role="status">{graceMessage}</p>}
+            </div>
+          )}
 
           {/* MSP-32 Rubric Lock status message */}
           {activeRound.status === 'live' && (

@@ -39,6 +39,7 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  deleteField,
   updateDoc,
   where,
   writeBatch,
@@ -83,6 +84,8 @@ export interface CloudState {
   // PIN). PINs stay in memory on the staff page only, never in local storage.
   pinRounds: Record<string, boolean>;
   roundPins: Record<string, string>;
+  // Grace period: judge id -> graceUntil (UTC), from the same judge records.
+  roundGrace: Record<string, string>;
   // Staff page only: each judge's PIN try count (judge id -> count). Only the
   // count, never the stored guess, which could be a judge's real PIN.
   pinTries: Record<string, number>;
@@ -114,6 +117,7 @@ let state: CloudState = {
   viewers: [],
   pinRounds: {},
   roundPins: {},
+  roundGrace: {},
   pinTries: {},
   pinScoresReady: false,
   rubricLimits: {},
@@ -650,6 +654,7 @@ export const startCloud = (): void => {
         viewers: [],
         pinRounds: {},
         roundPins: {},
+        roundGrace: {},
         pinTries: {},
         judgeSession: undefined,
         pinScoresReady: false,
@@ -761,12 +766,18 @@ export const watchRoundPins = (roundId: string): (() => void) => {
         roundPins: Object.fromEntries(
           snap.docs.map((d) => [d.id, String(d.data().pin ?? '')])
         ),
+        roundGrace: Object.fromEntries(
+          snap.docs.flatMap((d) => {
+            const at = d.data().graceUntil as Timestamp | undefined;
+            return at?.toDate ? [[d.id, at.toDate().toISOString()]] : [];
+          })
+        ),
       }),
     (e) => setState({ error: plainMessage(e) })
   );
   return () => {
     stop();
-    setState({ roundPins: {} });
+    setState({ roundPins: {}, roundGrace: {} });
   };
 };
 
@@ -806,7 +817,40 @@ export const unlockJudgePin = async (judgeId: string): Promise<boolean> => {
 export const saveJudgePin = async (roundId: string, judgeId: string, name: string, pin: string): Promise<boolean> => {
   if (!db || !state.isStaff || !isValidPin(pin)) return false;
   try {
-    await setDoc(doc(roundJudgesCol(roundId), judgeId), { pin: String(pin), name, updatedAt: serverTimestamp() });
+    // Merge, so a judge's grace period stays when staff change their PIN.
+    await setDoc(doc(roundJudgesCol(roundId), judgeId), { pin: String(pin), name, updatedAt: serverTimestamp() }, { merge: true });
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
+  }
+};
+
+// ---- Grace period ------------------------------------------------------------
+
+// Staff: give these judges until untilIso, in one batch. Update (not set), so
+// grace never puts a judge on the list who isn't on it.
+export const startGrace = async (roundId: string, judgeIds: string[], untilIso: string): Promise<boolean> => {
+  if (!db || !state.isStaff || judgeIds.length === 0) return false;
+  try {
+    const batch = writeBatch(db);
+    const until = Timestamp.fromMillis(Date.parse(untilIso));
+    for (const id of judgeIds) batch.update(doc(roundJudgesCol(roundId), id), { graceUntil: until });
+    await batch.commit();
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
+  }
+};
+
+// Staff: end the grace period early for these judges, in one batch.
+export const endGrace = async (roundId: string, judgeIds: string[]): Promise<boolean> => {
+  if (!db || !state.isStaff || judgeIds.length === 0) return false;
+  try {
+    const batch = writeBatch(db);
+    for (const id of judgeIds) batch.update(doc(roundJudgesCol(roundId), id), { graceUntil: deleteField() });
+    await batch.commit();
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });
