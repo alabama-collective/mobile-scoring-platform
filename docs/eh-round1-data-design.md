@@ -98,6 +98,6 @@ Phones keep the automatic anonymous sign-in the app uses today. Entering a PIN c
 
 ## Still open
 
-1. How scores save: by themselves after a short pause (recommended), or a Save button per team.
+1. ~~How scores save: by themselves after a short pause (recommended), or a Save button per team.~~ **Settled:** by themselves, 2 seconds after the judge stops typing and right away when they leave a team. "Saved" shows only after the database accepts it.
 2. ~~Grace period time zone: Central (recommended). Can staff end it early?~~ **Settled:** Central time (ends Wed Jan 6, 11:59 PM CT), and yes, staff can end it early by pressing the Grace period button again.
 3. When results reach Charisse, and who runs the test scripts.
