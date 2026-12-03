@@ -10,7 +10,8 @@ import {
   scoresLoaded,
   statusChanges,
 } from '../services/judgeScores';
-import { computeTeamSummaries, exportScoreRows, isSubmittedScore } from '../services/scoring';
+import { computeTeamSummaries, exportScoreRows, isSubmittedScore, savedAtById, SCORE_ROWS_HEADER } from '../services/scoring';
+import { Timestamp } from 'firebase/firestore';
 import { missingScores } from '../services/finalists';
 import { storageService } from '../services/storageService';
 import type { Competition, JudgeScoreSubmission, Round } from '../types';
@@ -289,5 +290,43 @@ describe('judgesNeedingGrace: who has not finished when staff press the button',
 
   it('is empty when everyone has finished', () => {
     expect(judgesNeedingGrace({ comp, round, listIds: ['judge-a'], subs })).toEqual([]);
+  });
+});
+
+describe("The export's database save time, in Central", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    storageService.resetToDefaults();
+  });
+
+  it('has its own column, labelled in Central, after the phone times', () => {
+    expect(SCORE_ROWS_HEADER.slice(-3)).toEqual(['Submitted at', 'Updated at', 'Saved at (database, CT)']);
+  });
+
+  it("shows the database's savedAt in Central time, and blank for a score without one", () => {
+    const comp = storageService.getCompetition();
+    const round = comp.rounds.find((r) => r.roundType === 'booth')!;
+    const onTime = sub({ roundId: round.id, teamId: 'team-2', judgeName: 'Judge A', state: 'submitted' });
+    onTime.id = `${round.id}__team-2__judge-a`;
+    const noTime = sub({ roundId: round.id, teamId: 'team-3', judgeName: 'Judge B', state: 'submitted' });
+    noTime.id = `${round.id}__team-3__judge-b`;
+    // A phone clock that says 4:00 PM CT, saved by the database at 5:01 PM CT.
+    onTime.submittedAt = '2027-01-05T22:00:00.000Z';
+    const rows = exportScoreRows(comp, [onTime, noTime], { [onTime.id]: '2027-01-05T23:01:00.000Z' });
+    const col = SCORE_ROWS_HEADER.indexOf('Saved at (database, CT)');
+    const byJudge = (name: string) => rows.filter((r) => r[2] === name).map((r) => r[col]);
+    expect(new Set(byJudge('Judge A'))).toEqual(new Set(['Tue, Jan 5, 2027, 5:01 PM CT']));
+    expect(new Set(byJudge('Judge B'))).toEqual(new Set(['']));
+    expect(rows.every((r) => r.length === SCORE_ROWS_HEADER.length)).toBe(true);
+  });
+
+  it("savedAtById reads the database's Timestamps and skips records without one", () => {
+    expect(
+      savedAtById([
+        { id: 'a', savedAt: Timestamp.fromDate(new Date('2027-01-07T05:58:00Z')) },
+        { id: 'b' },
+        { id: 'c', savedAt: null },
+      ])
+    ).toEqual({ a: '2027-01-07T05:58:00.000Z' });
   });
 });

@@ -2,6 +2,7 @@ import type { Competition, JudgeScoreSubmission, Round, TeamScoreSummary } from 
 import { boothList, judgesForTeam } from './booths';
 import { isInRegion } from './regions';
 import { teamsInRound } from './finalists';
+import { formatCentral } from './closeTime';
 
 // The Give Classic bonus (MSP-35). Steph, Oct 20 (final): 5 points, added
 // once to the Round 1 booth total of every team whose team lead's school is in
@@ -91,10 +92,19 @@ export const computeTeamSummaries = (
 
 // The export's scores-by-judge rows (scripts/scores.ts): one row per judge,
 // team and category, submitted scores only. Drafts stay in the full backup.
+// "Saved at (database, CT)" is the database's own clock (savedAt), shown in
+// Central time: the trustworthy time for "was it in before the deadline?".
+// "Submitted at" and "Updated at" come from the judge's phone clock.
 export const SCORE_ROWS_HEADER = [
   'Round', 'Team', 'Judge', 'Criterion', 'Points', 'Max points', 'Judge total', 'Worked well', 'Could improve', 'Submitted at', 'Updated at',
+  'Saved at (database, CT)',
 ];
-export const exportScoreRows = (comp: Competition, subs: JudgeScoreSubmission[]): unknown[][] => {
+export const exportScoreRows = (
+  comp: Competition,
+  subs: JudgeScoreSubmission[],
+  // Score id -> the database's savedAt (UTC). Blank for a score without one.
+  savedAt: Record<string, string> = {}
+): unknown[][] => {
   const teamName = (id: string) => comp.teams.find((t) => t.id === id)?.name ?? id;
   const rows: unknown[][] = [];
   for (const round of comp.rounds) {
@@ -103,9 +113,19 @@ export const exportScoreRows = (comp: Competition, subs: JudgeScoreSubmission[])
         rows.push([
           round.name, teamName(sub.teamId), sub.judgeName, c.title, sub.scores[c.id] ?? '', c.maxPoints,
           sub.rawTotal, sub.feedbackWorkedWell ?? '', sub.feedbackCouldImprove ?? '', sub.submittedAt, sub.updatedAt ?? '',
+          savedAt[sub.id] ? formatCentral(savedAt[sub.id]) : '',
         ]);
       }
     }
   }
   return rows;
 };
+
+// Score id -> the database's savedAt as UTC text, from the score records'
+// savedAt (a Firestore Timestamp). Records without one are left out.
+export const savedAtById = (
+  docs: { id: string; savedAt?: { toDate?: () => Date } | null }[]
+): Record<string, string> =>
+  Object.fromEntries(
+    docs.flatMap((d) => (typeof d.savedAt?.toDate === 'function' ? [[d.id, d.savedAt.toDate().toISOString()]] : []))
+  );

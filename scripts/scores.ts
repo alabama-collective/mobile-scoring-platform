@@ -30,7 +30,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { COMPETITION_DOC_ID, STAFF_EMAIL, firebaseConfig } from '../src/config/firebase';
-import { computeTeamSummaries, exportScoreRows, SCORE_ROWS_HEADER } from '../src/services/scoring';
+import { computeTeamSummaries, exportScoreRows, savedAtById, SCORE_ROWS_HEADER } from '../src/services/scoring';
 import { teamRegion } from '../src/services/regions';
 import type { Competition, JudgeScoreSubmission } from '../src/types';
 
@@ -124,6 +124,8 @@ const main = async () => {
     const comp = snap.data()!.competition as Competition;
     const subsSnap = await getDocs(collection(db, 'competitions', COMPETITION_DOC_ID, 'submissions'));
     const subs = subsSnap.docs.map((d) => d.data() as JudgeScoreSubmission);
+    // The database's own save time for each score (UTC), for the export.
+    const savedAt = savedAtById(subsSnap.docs.map((d) => ({ id: d.id, savedAt: d.data().savedAt })));
 
     // ---- Export (always runs, also before a clear) ----
     mkdirSync(outDir, { recursive: true });
@@ -134,7 +136,7 @@ const main = async () => {
       'Judges total', 'Give Classic bonus', 'Total (booth total in Round 1)', 'Results confirmed by', 'Confirmed at',
     ]];
     // Submitted scores only. Drafts stay in the full backup below.
-    const scoreRows: unknown[][] = [SCORE_ROWS_HEADER, ...exportScoreRows(comp, subs)];
+    const scoreRows: unknown[][] = [SCORE_ROWS_HEADER, ...exportScoreRows(comp, subs, savedAt)];
     for (const round of comp.rounds) {
       const roundSubs = subs.filter((s) => s.roundId === round.id);
       for (const s of computeTeamSummaries(comp, round, roundSubs)) {

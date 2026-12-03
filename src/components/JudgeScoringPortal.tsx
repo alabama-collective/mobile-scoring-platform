@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { formatCentral } from '../services/closeTime';
 import { Competition, Round, JudgeScoreSubmission } from '../types';
 import { useCloudState } from '../services/cloud';
 import { isSubmittedScore } from '../services/scoring';
@@ -597,7 +598,8 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
               </span>
             </div>
             <span className="text-[10px] text-green-300 font-mono">
-              {new Date(submissionReceipt.updatedAt || submissionReceipt.submittedAt).toLocaleTimeString()}
+              {/* Always Central (the deadline's time zone), labelled CT, wherever the judge is. */}
+              {formatCentral(submissionReceipt.updatedAt || submissionReceipt.submittedAt)}
             </span>
           </div>
           {!refused && (

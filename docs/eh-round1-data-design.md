@@ -8,7 +8,7 @@ Option A, chosen in Coaching Session 1 on November 30, 2026, with the Session 1 
 | --- | --- | --- |
 | Round 1 opens | Fri Dec 18 | set when staff open the round |
 | Scores due (close time) | Tue Jan 5, 5:00 PM CT | 2027-01-05T23:00:00Z |
-| Grace period ends (if staff press the grace button) | Wed Jan 6, 11:59 PM CT (time zone to confirm) | 2027-01-07T05:59:00Z |
+| Grace period ends (if staff press the grace button) | Wed Jan 6, 11:59 PM CT (Central time) | 2027-01-07T05:59:00Z |
 
 ## Sign-in: phones keep the automatic sign-in, and the rules check the PIN
 
