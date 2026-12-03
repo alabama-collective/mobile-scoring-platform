@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import { storageService } from '../services/storageService';
+import { storageService, DATA_CHANGED_EVENT } from '../services/storageService';
 import type { Competition, JudgeScoreSubmission, Round } from '../types';
 import type { CloudState, PinSignInResult } from '../services/cloud';
 
@@ -457,5 +457,111 @@ describe("Signing in on a second device shows the judge's saved scores right awa
     boxes().forEach((b) => expect(b.value).toBe(''));
     arrive([chromeScore(booth3[0], 7)]);
     boxes().forEach((b) => expect(b.value).toBe(''));
+  });
+});
+
+// Session 3: the PIN screen shows as soon as a round is marked as a PIN round,
+// even while it is in Draft, so nobody without a PIN gets in between loading
+// the teams (Dec 16) and opening the round (Dec 18).
+describe('A PIN round in Draft', () => {
+  // Round 1 in Draft (or another status), finale not started, Judges A and B.
+  const setRound1 = (status: Round['status'], extra: Round[] = []) => {
+    const c: Competition = storageService.getCompetition();
+    storageService.saveCompetition({
+      ...c,
+      judges: [
+        ...c.judges.filter((j) => !['judge-a', 'judge-b'].includes(j.id)),
+        { id: 'judge-a', name: 'Judge A', boothAssigned: 'Booth 1' },
+        { id: 'judge-b', name: 'Judge B', boothAssigned: 'Booth 2' },
+      ],
+      rounds: [
+        ...c.rounds.map((r) => ({ ...r, status: (r.roundType === 'finale' ? 'draft' : status) as Round['status'] })),
+        ...extra,
+      ],
+    });
+  };
+  const signedIn = () => baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND } });
+
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = '#/judge';
+    storageService.resetToDefaults();
+    setRound1('draft');
+    cloudState = baseCloud();
+    judgePinSignIn.mockReset();
+  });
+  afterEach(() => {
+    window.location.hash = '';
+  });
+
+  it('shows the name list and the PIN screen, never a way in without a PIN', () => {
+    render(<App />);
+    expect(screen.getByText('Who are you?')).toBeInTheDocument();
+    expect(screen.queryByText('Judging has not started yet')).not.toBeInTheDocument();
+    tapJudgeA();
+    expect(screen.getByText('Enter your 4-digit PIN.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Submit Score/ })).not.toBeInTheDocument();
+  });
+
+  it('a remembered name from the old sign-in still gives no way in', () => {
+    localStorage.setItem('tac_current_judge_id', 'judge-a');
+    render(<App />);
+    expect(screen.getByText('Who are you?')).toBeInTheDocument();
+    expect(screen.queryByText('Judging has not started yet')).not.toBeInTheDocument();
+  });
+
+  it('the PIN signs in to the Draft round', async () => {
+    judgePinSignIn.mockResolvedValue('ok');
+    render(<App />);
+    tapJudgeA();
+    typePin(PIN);
+    fireEvent.click(signInButton());
+    await waitFor(() => expect(judgePinSignIn).toHaveBeenCalledWith('judge-a', ROUND, PIN));
+  });
+
+  it('a signed-in judge sees "Judging has not started yet", as today, with no scoring', () => {
+    // Before the round opens the judge's scores are not loaded; the screen
+    // must not wait for them.
+    cloudState = { ...signedIn(), pinScoresReady: false };
+    render(<App />);
+    expect(screen.getByText('Judging has not started yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Submit Score/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading your saved scores…')).not.toBeInTheDocument();
+    // "Not you?" still signs this phone out.
+    expect(screen.getByRole('button', { name: /Not you/ })).toBeInTheDocument();
+  });
+
+  it('when staff open the round, the signed-in judge goes to scoring with no refresh', () => {
+    cloudState = signedIn();
+    render(<App />);
+    expect(screen.getByText('Judging has not started yet')).toBeInTheDocument();
+    act(() => {
+      setRound1('live');
+      window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+    });
+    expect(screen.getByRole('button', { name: /Submit Score/ })).toBeInTheDocument();
+  });
+
+  it("a Draft round that isn't a PIN round keeps today's screen", () => {
+    cloudState = baseCloud({ pinRounds: {} });
+    render(<App />);
+    tapJudgeA();
+    expect(screen.queryByText('Enter your 4-digit PIN.')).not.toBeInTheDocument();
+    expect(screen.getByText('Judging has not started yet')).toBeInTheDocument();
+  });
+
+  it('a Draft PIN round does not take over while another round is open for judges', () => {
+    const r1 = storageService.getCompetition().rounds.find((r) => r.id === ROUND)!;
+    setRound1('draft', [{ ...r1, id: 'round-open', name: 'Open practice round', status: 'live' }]);
+    render(<App />);
+    tapJudgeA();
+    expect(screen.queryByText('Enter your 4-digit PIN.')).not.toBeInTheDocument();
+  });
+
+  it("a closed PIN round keeps today's screen: only finale judges are listed, with no PIN", () => {
+    setRound1('completed');
+    render(<App />);
+    expect(screen.queryByRole('button', { name: 'Judge A' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Enter your 4-digit PIN.')).not.toBeInTheDocument();
   });
 });

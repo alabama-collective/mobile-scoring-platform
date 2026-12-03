@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Competition, Rubric, RoundStatus, RubricTemplate } from './types';
+import { Competition, Round, Rubric, RoundStatus, RubricTemplate } from './types';
 import { storageService, DATA_CHANGED_EVENT } from './services/storageService';
 import {
   useCloudState,
@@ -307,10 +307,21 @@ export const App: React.FC = () => {
   // EH Round 1 (docs/eh-round1-data-design.md): in a round staff marked as a
   // PIN round, the judge taps their name, then enters their PIN. Who is
   // signed in comes from this phone's session, never from the remembered name.
-  const pinLiveRound =
-    mode === 'judge' && cloud.enabled && !competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live')
-      ? competition.rounds.find((r) => r.status === 'live' && r.roundType !== 'finale' && cloud.pinRounds?.[r.id])
-      : undefined;
+  // Session 3: the PIN screen shows as soon as staff mark a round as a PIN
+  // round, even while it is in Draft, so nobody without a PIN gets in between
+  // loading the teams (Dec 16) and opening the round (Dec 18). A live PIN
+  // round comes first; a Draft one only when no other round is open for
+  // Round 1 judges. A signed-in judge sees "Judging has not started yet"
+  // until the round opens.
+  const pinMode =
+    mode === 'judge' && cloud.enabled && !competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live');
+  const isPin = (r: Round) => r.roundType !== 'finale' && !!cloud.pinRounds?.[r.id];
+  const pinLiveRound = pinMode
+    ? competition.rounds.find((r) => r.status === 'live' && isPin(r)) ??
+      (competition.rounds.some((r) => r.status === 'live' && r.roundType !== 'finale')
+        ? undefined
+        : competition.rounds.find((r) => r.status === 'draft' && isPin(r)))
+    : undefined;
   if (pinLiveRound) {
     const session = cloud.judgeSession;
     const sessionJudge =
@@ -329,6 +340,9 @@ export const App: React.FC = () => {
     // Staff share this browser's sign-in with every tab: no PIN can work here.
     if (cloud.isStaff) body = <StaffBrowserNotice />;
     else if (session === undefined) body = <CheckingSignIn />;
+    // Signed in before the round opens: as today, judging has not started.
+    // It changes by itself when staff open the round.
+    else if (sessionJudge && pinLiveRound.status !== 'live') body = <JudgingNotStarted competition={competition} />;
     // Signed in, but the judge's saved scores have not arrived yet.
     else if (sessionJudge && !cloud.pinScoresReady) body = <LoadingSavedScores />;
     else if (sessionJudge)
