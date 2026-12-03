@@ -67,3 +67,10 @@ export const statusChanges = (
 // emptied category takes it back to draft.
 export const nextScoreState = (opts: { submitting: boolean; wasSubmitted: boolean; complete: boolean }) =>
   (opts.submitting || opts.wasSubmitted) && opts.complete ? 'submitted' : 'draft';
+
+// Whether a judge's saved scores have arrived on this device, so the scoring
+// screen can open without a blank form a judge could type over. An answer
+// from the database itself is up to date. The phone's offline copy counts only
+// if it already holds scores for this judge (a device that loaded them
+// before), so scoring keeps working offline there.
+export const scoresLoaded = (snap: { fromCache: boolean; size: number }): boolean => !snap.fromCache || snap.size > 0;

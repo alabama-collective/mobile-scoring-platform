@@ -130,6 +130,14 @@ export const StaffBrowserNotice: React.FC = () => (
   </div>
 );
 
+// PIN rounds: after sign-in, until the judge's saved scores have arrived. A
+// blank form here could be typed over and replace a saved score.
+export const LoadingSavedScores: React.FC = () => (
+  <div role="status" className="max-w-xl mx-auto bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-6 text-center">
+    <p className="text-sm text-tac-stone-300">Loading your saved scores…</p>
+  </div>
+);
+
 // While the phone checks whether it is already signed in, so the PIN screen
 // does not flash up for a judge who is.
 export const CheckingSignIn: React.FC = () => (

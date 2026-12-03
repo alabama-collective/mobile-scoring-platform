@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { storageService } from '../services/storageService';
-import type { Competition, Round } from '../types';
+import type { Competition, JudgeScoreSubmission, Round } from '../types';
 import type { CloudState, PinSignInResult } from '../services/cloud';
 
 // EH Round 1 judge PIN sign-in screen (docs/eh-round1-data-design.md).
@@ -50,6 +50,7 @@ const baseCloud = (patch: Partial<CloudState> = {}): CloudState => ({
   roundPins: {},
   pinTries: {},
   judgeSession: null,
+  pinScoresReady: true,
   ...patch,
 });
 
@@ -333,5 +334,117 @@ describe('Judge PIN sign-in screen', () => {
     expect(alert).toHaveTextContent(STAFF_NOTICE);
     expect(alert).not.toHaveTextContent(/locked/);
     expect(pinInput()).toBeEnabled();
+  });
+});
+
+// ---- A judge's second device (the Chrome then Safari check) -----------------
+describe("Signing in on a second device shows the judge's saved scores right away", () => {
+  // Judge A at Booth 3, which has two teams.
+  let round: Round;
+  let booth3: string[];
+  const chromeScore = (teamId: string, value: number): JudgeScoreSubmission => {
+    const scores = Object.fromEntries(round.rubric.criteria.map((c) => [c.id, value]));
+    return {
+      id: `${ROUND}__${teamId}__judge-a`,
+      judgeId: 'judge-a',
+      judgeName: 'Judge A',
+      teamId,
+      roundId: ROUND,
+      scores,
+      rawTotal: value * round.rubric.criteria.length,
+      submittedAt: '2026-12-18T15:00:00.000Z',
+      uid: 'chrome-device',
+      state: 'submitted',
+    };
+  };
+  // The scores arriving from the database on this device.
+  const arrive = (subs: JudgeScoreSubmission[]) => act(() => storageService.applyRemoteSubmissions(subs));
+  const boxes = () => screen.getAllByLabelText(/^Score for /) as HTMLInputElement[];
+
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = '#/judge';
+    storageService.resetToDefaults();
+    setUpRound1();
+    const c = storageService.getCompetition();
+    storageService.saveCompetition({
+      ...c,
+      judges: c.judges.map((j) => (j.id === 'judge-a' ? { ...j, boothAssigned: 'Booth 3' } : j)),
+    });
+    round = storageService.getCompetition().rounds.find((r) => r.id === ROUND)!;
+    booth3 = storageService.getCompetition().teams.filter((t) => t.boothCategory === 'Booth 3').map((t) => t.id);
+    judgePinSignIn.mockReset();
+  });
+  afterEach(() => {
+    window.location.hash = '';
+    storageService.setCloudHooks(null);
+    vi.useRealTimers();
+  });
+
+  it('2. after the PIN, "Loading your saved scores…", then the scores from the first device, with no refresh', async () => {
+    judgePinSignIn.mockResolvedValue('ok');
+    cloudState = baseCloud({ judgeSession: null });
+    const view = render(<App />);
+    tapJudgeA();
+    typePin(PIN);
+    fireEvent.click(signInButton());
+    await waitFor(() => expect(judgePinSignIn).toHaveBeenCalledWith('judge-a', ROUND, PIN));
+
+    // The session arrives before the scores do.
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND }, pinScoresReady: false });
+    view.rerender(<App />);
+    expect(screen.getByText('Loading your saved scores…')).toBeInTheDocument();
+    expect(screen.queryAllByLabelText(/^Score for /)).toHaveLength(0);
+
+    // Chrome's scores arrive.
+    arrive([chromeScore(booth3[0], 7), chromeScore(booth3[1], 5)]);
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND }, pinScoresReady: true });
+    view.rerender(<App />);
+    expect(screen.queryByText('Loading your saved scores…')).not.toBeInTheDocument();
+    boxes().forEach((b) => expect(b.value).toBe('7'));
+    expect(screen.getByRole('button', { name: /My scores \(2\/2\)/ })).toBeInTheDocument();
+  });
+
+  it('3. scores that arrive after the form opened fill it in, with no refresh or team change', () => {
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND } });
+    render(<App />);
+    boxes().forEach((b) => expect(b.value).toBe(''));
+    arrive([chromeScore(booth3[0], 7)]);
+    boxes().forEach((b) => expect(b.value).toBe('7'));
+    expect(screen.getByRole('button', { name: /Submitted/ })).toBeInTheDocument();
+  });
+
+  it("4. the judge's unsaved typing is never replaced, and still saves", () => {
+    vi.useFakeTimers();
+    const saved: JudgeScoreSubmission[] = [];
+    storageService.setCloudHooks({ onCompetitionSaved: () => {}, onSubmissionSaved: (s) => saved.push(s) });
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND } });
+    render(<App />);
+    fireEvent.change(boxes()[0], { target: { value: '2' } });
+    // A different saved score arrives for this team while the change waits.
+    arrive([chromeScore(booth3[0], 9)]);
+    expect(boxes()[0].value).toBe('2');
+    act(() => vi.advanceTimersByTime(2000));
+    expect(saved).toHaveLength(1);
+    expect(saved[0].scores[round.rubric.criteria[0].id]).toBe(2);
+  });
+
+  it("5. a change made on the judge's other device updates the open team", () => {
+    storageService.applyRemoteSubmissions([chromeScore(booth3[0], 6)]);
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND } });
+    render(<App />);
+    boxes().forEach((b) => expect(b.value).toBe('6'));
+    arrive([chromeScore(booth3[0], 8)]);
+    boxes().forEach((b) => expect(b.value).toBe('8'));
+  });
+
+  it('6. a round that is not a PIN round has no loading screen, and its form does not reload on new data', () => {
+    cloudState = baseCloud({ pinRounds: {}, pinScoresReady: false });
+    render(<App />);
+    tapJudgeA();
+    expect(screen.queryByText('Loading your saved scores…')).not.toBeInTheDocument();
+    boxes().forEach((b) => expect(b.value).toBe(''));
+    arrive([chromeScore(booth3[0], 7)]);
+    boxes().forEach((b) => expect(b.value).toBe(''));
   });
 });

@@ -51,7 +51,14 @@ import type { Competition, JudgeScoreSubmission } from '../types';
 import { applyFinaleTimer, setFinaleTimerSender, type FinaleTimer } from './finaleTimer';
 import { normalizeEmail, type StatusMark, type ViewerScope } from './floorStatus';
 import { isOfflineError, isValidPin, runPinSignIn, type PinSignInResult } from './judgePins';
-import { judgeScoreQueries, scoreWrite, statusChanges, type ScoreQuery, type StatusRecordFields } from './judgeScores';
+import {
+  judgeScoreQueries,
+  scoreWrite,
+  scoresLoaded,
+  statusChanges,
+  type ScoreQuery,
+  type StatusRecordFields,
+} from './judgeScores';
 
 export type SendState = 'sending' | 'sent' | 'failed';
 
@@ -77,6 +84,8 @@ export interface CloudState {
   pinTries: Record<string, number>;
   // This phone's PIN session: undefined while checking, null when there is none.
   judgeSession?: JudgeSession | null;
+  // The signed-in PIN judge's saved scores have arrived on this device.
+  pinScoresReady: boolean;
 }
 
 export interface JudgeSession {
@@ -97,6 +106,7 @@ let state: CloudState = {
   pinRounds: {},
   roundPins: {},
   pinTries: {},
+  pinScoresReady: false,
 };
 const listeners = new Set<() => void>();
 const setState = (patch: Partial<CloudState>) => {
@@ -401,15 +411,19 @@ const stopJudgeScores = () => {
   scoresByQuery = {};
 };
 
-const refreshJudgeScores = () => {
+// session: the session to read for. The session listener passes the new one
+// before announcing it, so the scores query starts first.
+const refreshJudgeScores = (session: JudgeSession | null | undefined = state.judgeSession) => {
   if (!db || !judgeUid) return;
   const liveRounds = (remoteCompetition?.rounds ?? []).filter((r) => r.status === 'live').map((r) => r.id);
   const wanted = judgeScoreQueries({
     liveRounds,
     pinRounds: state.pinRounds,
-    session: state.judgeSession,
+    session,
     uid: judgeUid,
   });
+  // No PIN judge to read for: nothing has loaded.
+  if (!wanted.some((q) => q.field === 'judgeId') && state.pinScoresReady) setState({ pinScoresReady: false });
   const keys = new Set(wanted.map(queryKey));
   let dropped = false;
   scoreQueryUnsubs.forEach((stop, k) => {
@@ -424,13 +438,23 @@ const refreshJudgeScores = () => {
   wanted.forEach((q) => {
     const k = queryKey(q);
     if (scoreQueryUnsubs.has(k)) return;
+    const pinJudge = q.field === 'judgeId';
+    // A new PIN judge: the scoring screen waits until their scores arrive.
+    if (pinJudge) setState({ pinScoresReady: false });
     scoreQueryUnsubs.set(
       k,
       onSnapshot(
         query(submissionsCol(), where('roundId', '==', q.roundId), where(q.field, '==', q.value)),
+        // To tell the phone's offline copy from the database's own answer.
+        { includeMetadataChanges: true },
         (snap) => {
           scoresByQuery[k] = snap.docs.map((d) => withoutSavedAt(d.data()));
+          // The scores go into the local copy first, so the screen finds them
+          // when it opens.
           applyJudgeScores();
+          if (pinJudge && !state.pinScoresReady && scoresLoaded({ fromCache: snap.metadata.fromCache, size: snap.size })) {
+            setState({ pinScoresReady: true });
+          }
         },
         (e) => setState({ error: plainMessage(e) })
       )
@@ -495,15 +519,15 @@ const listen = (u: User) => {
         judgeSessionRef(u.uid),
         (snap) => {
           const d = snap.data();
-          setState({
-            judgeSession:
-              snap.exists() && d ? { judgeId: String(d.judgeId), roundId: String(d.roundId) } : null,
-          });
-          refreshJudgeScores();
+          const session = snap.exists() && d ? { judgeId: String(d.judgeId), roundId: String(d.roundId) } : null;
+          // Start reading this judge's scores before the session is announced
+          // (which opens the scoring screen).
+          refreshJudgeScores(session);
+          setState({ judgeSession: session });
         },
         () => {
+          refreshJudgeScores(null);
           setState({ judgeSession: null });
-          refreshJudgeScores();
         }
       )
     );
@@ -599,6 +623,7 @@ export const startCloud = (): void => {
         roundPins: {},
         pinTries: {},
         judgeSession: undefined,
+        pinScoresReady: false,
       });
       signInAnonymously(auth!).catch((e) => setState({ error: plainMessage(e) }));
       return;

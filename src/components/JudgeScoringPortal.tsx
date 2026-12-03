@@ -3,7 +3,7 @@ import { Competition, Round, JudgeScoreSubmission } from '../types';
 import { useCloudState } from '../services/cloud';
 import { isSubmittedScore } from '../services/scoring';
 import { nextScoreState } from '../services/judgeScores';
-import { storageService } from '../services/storageService';
+import { storageService, DATA_CHANGED_EVENT } from '../services/storageService';
 import { JudgeBandStrip } from './JudgeBandStrip';
 import { JudgeFinaleTimer } from './FinaleTimer';
 import { judgesForRound, teamsForJudge, isFinaleJudge, boothLabel } from '../services/booths';
@@ -85,18 +85,17 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   // "sent" apart from "changed since you sent it".
   const [submittedScores, setSubmittedScores] = useState<Record<string, number> | null>(null);
 
-  // Load existing submission if judge already scored this team (MSP-24)
-  useEffect(() => {
-    if (!currentJudge || !selectedTeam || !activeRound) return;
+  // The judge's saved score for the open team, from this device's copy.
+  const savedForTeam = (teamId: string | undefined) =>
+    !currentJudge || !teamId
+      ? undefined
+      : storageService
+          .getAllSubmissions()
+          .find((s) => s.judgeId === currentJudge.id && s.teamId === teamId && s.roundId === activeRound.id);
 
-    const allSubs = storageService.getAllSubmissions();
-    const existing = allSubs.find(
-      (s) =>
-        s.judgeId === currentJudge.id &&
-        s.teamId === selectedTeam.id &&
-        s.roundId === activeRound.id
-    );
-
+  // Put a saved score (or a blank form) on screen. Used on opening a team and,
+  // in PIN rounds, when that team's saved score changes (see below).
+  const fillForm = (existing: JudgeScoreSubmission | undefined) => {
     setEntryNotes({});
     setFormError('');
     if (existing) {
@@ -114,6 +113,13 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       setSubmittedScores(null);
       setIsEditing(false);
     }
+  };
+
+  // Load existing submission if judge already scored this team (MSP-24)
+  useEffect(() => {
+    if (!currentJudge || !selectedTeam || !activeRound) return;
+    fillForm(savedForTeam(selectedTeam.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTeamId, effectiveJudgeId, activeRound.id]);
 
   // ---- EH Round 1 auto-save (PIN rounds only) --------------------------------
@@ -171,6 +177,33 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => saveNowRef.current(false), AUTOSAVE_DELAY_MS);
   };
+
+  // EH Round 1: the open team follows new data. Scores that arrive after the
+  // screen opened (a judge's second device just signed in), or a change made on
+  // the judge's other device, fill the form, but only when this screen has
+  // nothing unsaved: the judge's own typing is never replaced. The phone's own
+  // save coming back changes nothing on screen.
+  const followSavedRef = useRef(() => {});
+  followSavedRef.current = () => {
+    if (changedRef.current) return;
+    const f = formRef.current;
+    const existing = savedForTeam(f.teamId);
+    if (!existing) return;
+    const same = (a: Record<string, number>, b: Record<string, number>) =>
+      Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
+    const onScreen =
+      same(existing.scores, f.scores) &&
+      (existing.feedbackWorkedWell || '') === f.feedbackWorked.trim() &&
+      (existing.feedbackCouldImprove || '') === f.feedbackImprove.trim() &&
+      (existing.state ?? 'submitted') === (f.receipt?.state ?? (f.receipt ? 'submitted' : undefined));
+    if (!onScreen) fillForm(existing);
+  };
+  useEffect(() => {
+    if (!pinRound) return undefined;
+    const onChanged = () => followSavedRef.current();
+    window.addEventListener(DATA_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, onChanged);
+  }, [pinRound]);
 
   // Sign out and "Not you?" save first (App calls this), and so does closing
   // the screen.

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { judgeScoreQueries, nextScoreState, scoreWrite, statusChanges } from '../services/judgeScores';
+import { judgeScoreQueries, nextScoreState, scoreWrite, scoresLoaded, statusChanges } from '../services/judgeScores';
 import { computeTeamSummaries, exportScoreRows, isSubmittedScore } from '../services/scoring';
 import { missingScores } from '../services/finalists';
 import { storageService } from '../services/storageService';
@@ -156,5 +156,16 @@ describe('Only submitted scores count in totals and the export', () => {
     expect(rows).toHaveLength(2 * perScore);
     const judges = new Set(rows.map((r) => r[2]));
     expect(judges).toEqual(new Set(['Judge Sent', 'Judge Old']));
+  });
+});
+
+describe('scoresLoaded: when a signed-in judge’s saved scores have arrived', () => {
+  it('an answer from the database is ready, even with no scores', () => {
+    expect(scoresLoaded({ fromCache: false, size: 0 })).toBe(true);
+    expect(scoresLoaded({ fromCache: false, size: 3 })).toBe(true);
+  });
+  it('the offline copy is ready only if it already holds this judge’s scores', () => {
+    expect(scoresLoaded({ fromCache: true, size: 3 })).toBe(true);
+    expect(scoresLoaded({ fromCache: true, size: 0 })).toBe(false);
   });
 });

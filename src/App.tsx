@@ -27,6 +27,7 @@ import {
   JudgePinEntry,
   CheckingSignIn,
   StaffBrowserNotice,
+  LoadingSavedScores,
 } from './components/JudgeShell';
 import { Header } from './components/Header';
 import { RoundManager } from './components/RoundManager';
@@ -315,6 +316,8 @@ export const App: React.FC = () => {
     // Staff share this browser's sign-in with every tab: no PIN can work here.
     if (cloud.isStaff) body = <StaffBrowserNotice />;
     else if (session === undefined) body = <CheckingSignIn />;
+    // Signed in, but the judge's saved scores have not arrived yet.
+    else if (sessionJudge && !cloud.pinScoresReady) body = <LoadingSavedScores />;
     else if (sessionJudge)
       body = (
         <JudgeScoringPortal
