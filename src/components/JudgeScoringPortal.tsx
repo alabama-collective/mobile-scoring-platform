@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { formatCentral } from '../services/closeTime';
-import { countdownFor, type CountdownTone } from '../services/countdown';
+import { countdownFor, type Countdown, type CountdownTone } from '../services/countdown';
 import { Competition, Round, JudgeScoreSubmission } from '../types';
 import { useCloudState } from '../services/cloud';
 import { isSubmittedScore } from '../services/scoring';
@@ -53,19 +53,9 @@ const TONE_CLASS: Record<CountdownTone, string> = {
   closed: 'bg-tac-ink-950 border-tac-ink-600 text-tac-stone-300',
 };
 
-// Days left, by the database's clock. Re-checked every 30 seconds, so it
-// changes at midnight CT and at the close time without a reload.
-const CountdownBox: React.FC<{ closeAt: string; graceUntil: string | null; clockOffsetMs: number }> = ({
-  closeAt,
-  graceUntil,
-  clockOffsetMs,
-}) => {
-  const [phoneNow, setPhoneNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setPhoneNow(Date.now()), 30000);
-    return () => window.clearInterval(t);
-  }, []);
-  const c = countdownFor({ closeAt, graceUntil, nowMs: phoneNow + clockOffsetMs });
+// Days left, by the database's clock (worked out in the portal, which
+// re-checks every 30 seconds).
+const CountdownBox: React.FC<{ countdown: Countdown }> = ({ countdown: c }) => {
   return (
     <div
       role="status"
@@ -100,6 +90,24 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const [selectedJudgeId, setSelectedJudgeId] = useState<string>(() => {
     return localStorage.getItem('tac_current_judge_id') || judges[0]?.id || '';
   });
+
+  // Tab 5, PIN rounds: the countdown, by the database's clock. Re-checked
+  // every 30 seconds, so it changes at midnight CT and at the close time
+  // without a reload. After the close time a judge without grace (or whose
+  // grace has ended) can no longer score: the database would refuse it.
+  const closeAt = pinRound ? deadline?.closeAt ?? null : null;
+  const [phoneNow, setPhoneNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!closeAt) return undefined;
+    const t = window.setInterval(() => setPhoneNow(Date.now()), 30000);
+    return () => window.clearInterval(t);
+  }, [closeAt]);
+  const countdown = closeAt
+    ? countdownFor({ closeAt, graceUntil: deadline?.graceUntil ?? null, nowMs: phoneNow + clockOffsetMs })
+    : null;
+  const scoringClosed = countdown?.tone === 'closed';
+  const closedRef = useRef(scoringClosed);
+  closedRef.current = scoringClosed;
 
   const effectiveJudgeId = lockedJudgeId ?? selectedJudgeId;
   const currentJudge = judges.find((j) => j.id === effectiveJudgeId) || judges[0];
@@ -180,6 +188,12 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const saveNow = (submitting: boolean) => {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
+    // Scoring closed: nothing is sent (the database would refuse it).
+    if (closedRef.current) {
+      changedRef.current = false;
+      setWaiting(false);
+      return;
+    }
     const f = formRef.current;
     const team = teams.find((t) => t.id === f.teamId);
     if (!currentJudge || !team) return;
@@ -214,7 +228,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   };
 
   const markChanged = () => {
-    if (!pinRound) return;
+    if (!pinRound || closedRef.current) return;
     changedRef.current = true;
     setWaiting(true);
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -334,7 +348,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentJudge || !selectedTeam) return;
+    if (!currentJudge || !selectedTeam || scoringClosed) return;
     if (blankCategories.length) {
       setFormError(
         `Not sent. Give a score for every category first: ${blankCategories.map((c) => c.title).join(', ')}.`
@@ -435,9 +449,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   return (
     <div className="max-w-xl mx-auto space-y-3.5 pb-20">
       {/* Tab 5, PIN rounds only: the countdown and "X of N scored". */}
-      {pinRound && deadline?.closeAt && (
-        <CountdownBox closeAt={deadline.closeAt} graceUntil={deadline.graceUntil} clockOffsetMs={clockOffsetMs} />
-      )}
+      {countdown && <CountdownBox countdown={countdown} />}
       {pinRound && (
         <p aria-label="Teams scored" className="text-center text-sm font-semibold text-tac-stone-200">
           {myScored.length} of {teams.length} scored
@@ -686,7 +698,14 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       )}
 
       {/* Scoring Form with Thumb-Friendly Controls (MSP-10, MSP-12, MSP-22) */}
-      <form onSubmit={handleSubmit} className="space-y-3.5">
+      {scoringClosed && (
+        <p className="text-sm text-tac-stone-300 bg-tac-ink-800 border border-tac-ink-600 rounded-xs px-3 py-2">
+          Scoring is closed, so the score boxes and Submit are turned off. Your saved scores are kept.
+        </p>
+      )}
+      <form onSubmit={handleSubmit}>
+        {/* Turns off every score box, button and note box at once. */}
+        <fieldset disabled={scoringClosed} aria-label="Scoring form" className="space-y-3.5 min-w-0 border-0 p-0 m-0">
         {activeRound.rubric.criteria.map((criterion, index) => {
           const currentScore = scores[criterion.id] ?? 0;
 
@@ -914,6 +933,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
           </button>
           </div>
         </div>
+        </fieldset>
       </form>
     </div>
   );

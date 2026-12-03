@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { storageService } from '../services/storageService';
-import type { Competition, Round } from '../types';
+import type { Competition, JudgeScoreSubmission, Round } from '../types';
 import type { CloudState } from '../services/cloud';
 
 // EH Round 1 Tab 5 (docs/eh-round1-data-design.md, "Countdown" and "Judge
@@ -12,7 +12,7 @@ import type { CloudState } from '../services/cloud';
 let cloudState: Partial<CloudState>;
 vi.mock('../services/cloud', () => ({ useCloudState: () => cloudState }));
 
-import { JudgeScoringPortal } from '../components/JudgeScoringPortal';
+import { JudgeScoringPortal, AUTOSAVE_DELAY_MS } from '../components/JudgeScoringPortal';
 
 const JUDGE = 'judge-1'; // Booth 3: two teams
 const CLOSE_AT = '2027-01-05T23:00:00.000Z'; // Tue Jan 5, 5:00 PM CT
@@ -141,5 +141,86 @@ describe("Rounds that aren't PIN rounds stay as they are", () => {
     renderPortal({ deadline: { closeAt: null, graceUntil: null } });
     expect(screen.queryByRole('status', { name: 'Scoring deadline' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Teams scored')).toHaveTextContent('0 of 2 scored');
+  });
+});
+
+describe('After the close time: scoring turns off for judges without grace', () => {
+  let saved: JudgeScoreSubmission[];
+  beforeEach(() => {
+    saved = [];
+    storageService.setCloudHooks({ onCompetitionSaved: () => {}, onSubmissionSaved: (x) => saved.push(x) });
+  });
+  afterEach(() => storageService.setCloudHooks(null));
+
+  const scoreBoxes = () => screen.getAllByLabelText(/^Score for /) as HTMLInputElement[];
+  const submit = () => screen.getByRole('button', { name: /Submit Score|Submitted/ });
+  const form = () => screen.getByRole('group', { name: 'Scoring form' });
+  const typeAndWait = () => {
+    fireEvent.change(scoreBoxes()[0], { target: { value: '7' } });
+    act(() => vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 10));
+  };
+
+  it('before the close time, the score boxes and Submit are on, and drafts save', () => {
+    vi.setSystemTime(ct('2027-01-05', '15:00'));
+    renderPortal();
+    expect(form()).not.toBeDisabled();
+    expect(scoreBoxes()[0]).toBeEnabled();
+    expect(submit()).toBeEnabled();
+    typeAndWait();
+    expect(saved).toHaveLength(1);
+  });
+
+  it('without grace: every score box, button and note box is off, nothing is sent, and the screen says why', () => {
+    vi.setSystemTime(ct('2027-01-05', '17:30'));
+    renderPortal();
+    expect(form()).toBeDisabled();
+    scoreBoxes().forEach((b) => expect(b).toBeDisabled());
+    expect(submit()).toBeDisabled();
+    screen.getAllByRole('textbox').filter((t) => form().contains(t)).forEach((t) => expect(t).toBeDisabled());
+    expect(screen.getByText(/Scoring is closed, so the score boxes and Submit are turned off/)).toBeInTheDocument();
+    // Even a change that gets through is never sent, so no "Not saved".
+    typeAndWait();
+    fireEvent.submit(form().closest('form')!);
+    expect(saved).toHaveLength(0);
+  });
+
+  it('with grace: still on until the grace time, and saves are sent', () => {
+    vi.setSystemTime(ct('2027-01-06', '23:00'));
+    renderPortal({ deadline: { closeAt: CLOSE_AT, graceUntil: GRACE } });
+    expect(form()).not.toBeDisabled();
+    expect(submit()).toBeEnabled();
+    expect(screen.queryByText(/Scoring is closed/)).not.toBeInTheDocument();
+    typeAndWait();
+    expect(saved).toHaveLength(1);
+  });
+
+  it('with grace: off once the grace time has passed', () => {
+    vi.setSystemTime(ct('2027-01-07', '00:00'));
+    renderPortal({ deadline: { closeAt: CLOSE_AT, graceUntil: GRACE } });
+    expect(form()).toBeDisabled();
+    expect(submit()).toBeDisabled();
+  });
+
+  it('turns off by itself at 5:00 PM CT, with no reload', () => {
+    vi.setSystemTime(ct('2027-01-05', '16:59'));
+    renderPortal();
+    expect(form()).not.toBeDisabled();
+    act(() => vi.advanceTimersByTime(90_000));
+    expect(form()).toBeDisabled();
+  });
+
+  it('a grace judge turns off by itself at the grace time', () => {
+    vi.setSystemTime(ct('2027-01-06', '23:58'));
+    renderPortal({ deadline: { closeAt: CLOSE_AT, graceUntil: GRACE } });
+    expect(form()).not.toBeDisabled();
+    act(() => vi.advanceTimersByTime(90_000));
+    expect(form()).toBeDisabled();
+  });
+
+  it('staff corrections stay as they are: the screen outside PIN rounds is never turned off', () => {
+    vi.setSystemTime(ct('2027-01-06', '10:00'));
+    renderPortal({ pinRound: false });
+    expect(form()).not.toBeDisabled();
+    expect(submit()).toBeEnabled();
   });
 });
