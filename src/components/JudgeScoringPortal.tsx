@@ -6,10 +6,11 @@ import { useWideScreen } from '../hooks/useWideScreen';
 import type { EhEntry } from '../services/pitchVideo';
 import type { Round1Section } from '../services/ehUpload';
 import { Competition, Round, JudgeScoreSubmission } from '../types';
-import { useCloudState } from '../services/cloud';
+import { useCloudState, clearConflict } from '../services/cloud';
 import { isSubmittedScore } from '../services/scoring';
-import { nextScoreState } from '../services/judgeScores';
-import { storageService, DATA_CHANGED_EVENT } from '../services/storageService';
+import { nextScoreState, scoresForRubric } from '../services/judgeScores';
+import type { ScoreConflict } from '../services/scoreConflicts';
+import { storageService, DATA_CHANGED_EVENT, submissionId } from '../services/storageService';
 import { JudgeBandStrip } from './JudgeBandStrip';
 import { JudgeFinaleTimer } from './FinaleTimer';
 import { judgesForRound, teamsForJudge, isFinaleJudge, boothLabel } from '../services/booths';
@@ -83,6 +84,85 @@ const CountdownBox: React.FC<{ countdown: Countdown }> = ({ countdown: c }) => {
 
 // Drafts save this long after the judge stops typing.
 export const AUTOSAVE_DELAY_MS = 2000;
+
+// Two devices, one judge (PIN rounds): this device's save was refused because
+// the other device saved a newer version first. Lists only what differs
+// between the judge's typing and the saved score, to apply again or drop.
+interface ScoreStart {
+  scores: Record<string, number>;
+  worked: string;
+  improve: string;
+}
+interface ConflictChanges {
+  criteria: Round['rubric']['criteria'];
+  worked: boolean;
+  improve: boolean;
+}
+// What the judge changed and the saved score doesn't already have: changed
+// since the form was loaded (when known: lost on a refresh, and then every
+// difference counts), and different from the newer score.
+export const myChanges = (
+  conflict: ScoreConflict,
+  criteria: Round['rubric']['criteria'],
+  start: ScoreStart | undefined
+): ConflictChanges => {
+  const { mine, newer } = conflict;
+  const changed = (a: unknown, from: unknown, saved: unknown) => (start ? a !== from : true) && a !== saved;
+  return {
+    criteria: criteria.filter((c) => changed(mine.scores[c.id], start?.scores[c.id], newer?.scores[c.id])),
+    worked: changed(mine.feedbackWorkedWell || '', start?.worked, newer?.feedbackWorkedWell || ''),
+    improve: changed(mine.feedbackCouldImprove || '', start?.improve, newer?.feedbackCouldImprove || ''),
+  };
+};
+
+const ConflictBox: React.FC<{
+  conflict: ScoreConflict;
+  changes: ConflictChanges;
+  maxPossible: number;
+  onUseMine: () => void;
+  onKeepSaved: () => void;
+}> = ({ conflict, changes, maxPossible, onUseMine, onKeepSaved }) => {
+  const { mine, newer } = conflict;
+  const show = (v: number | undefined) => (v === undefined ? '-' : String(v));
+  const lines = [
+    ...changes.criteria.map((c) => `${c.title}: yours ${show(mine.scores[c.id])}, saved ${show(newer?.scores[c.id])}`),
+    ...(changes.worked ? [`One thing that worked well: yours "${mine.feedbackWorkedWell || ''}", saved "${newer?.feedbackWorkedWell || ''}"`] : []),
+    ...(changes.improve
+      ? [`One thing that would make it stronger: yours "${mine.feedbackCouldImprove || ''}", saved "${newer?.feedbackCouldImprove || ''}"`]
+      : []),
+  ];
+  const newerState = newer ? (isSubmittedScore(newer) ? 'Submitted' : 'Draft') : null;
+  return (
+    <div role="alert" aria-label="Changed on your other device" className="bg-red-950 border border-red-700 rounded-sm p-3 space-y-2 text-xs text-red-100">
+      <p className="font-bold text-sm text-white">Changed on your other device.</p>
+      <p>
+        {newer
+          ? `We loaded the newer score (${newerState}, ${newer.rawTotal}/${maxPossible}). Your changes below weren't saved.`
+          : "We loaded the saved score (nothing saved yet). Your changes below weren't saved."}
+      </p>
+      <div aria-label="Your changes (not saved)" className="bg-red-900/40 rounded-xs p-2">
+        <p className="font-semibold text-red-200 mb-1">Your changes (not saved)</p>
+        {lines.length ? (
+          <ul className="list-disc pl-4 space-y-0.5">
+            {lines.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>Your changes match the saved score.</p>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={onUseMine} className="px-3 py-1.5 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-bold rounded-xs">
+          Use my changes
+        </button>
+        <button type="button" onClick={onKeepSaved} className="px-3 py-1.5 border border-red-600 text-red-100 hover:text-white rounded-xs">
+          Keep the saved score
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   competition,
@@ -168,7 +248,17 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
   // Put a saved score (or a blank form) on screen. Used on opening a team and,
   // in PIN rounds, when that team's saved score changes (see below).
+  // Two devices: what the form was last loaded with (a saved score, or
+  // nothing). The judge's own saves don't change it, so it marks what the
+  // judge changed since, across a chain of saves made offline.
+  const startRef = useRef<ScoreStart>({ scores: {}, worked: '', improve: '' });
+  const startBySave = useRef(new Map<string, ScoreStart>());
   const fillForm = (existing: JudgeScoreSubmission | undefined) => {
+    startRef.current = {
+      scores: existing?.scores ?? {},
+      worked: existing?.feedbackWorkedWell || '',
+      improve: existing?.feedbackCouldImprove || '',
+    };
     setEntryNotes({});
     setFormError('');
     if (existing) {
@@ -203,6 +293,8 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [waiting, setWaiting] = useState(false); // changed, not yet handed to the database
   const [backToDraft, setBackToDraft] = useState(false);
+  // The judge's other device moved this score from Submitted back to Draft.
+  const [otherBackToDraft, setOtherBackToDraft] = useState(false);
   // The latest form, for a save made by the timer or on leaving.
   const formRef = useRef({ scores, feedbackWorked, feedbackImprove, receipt: submissionReceipt, teamId: selectedTeam?.id });
   formRef.current = { scores, feedbackWorked, feedbackImprove, receipt: submissionReceipt, teamId: selectedTeam?.id };
@@ -231,8 +323,14 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       feedbackWorkedWell: f.feedbackWorked.trim(),
       feedbackCouldImprove: f.feedbackImprove.trim(),
       state,
+    }, {
+      // Two devices: the save starts from the version on this form, so the
+      // database refuses it if the other device saved a newer one first.
+      base: f.receipt ? { saveId: f.receipt.saveId, version: f.receipt.version } : null,
     });
     changedRef.current = false;
+    setOtherBackToDraft(false);
+    if (receipt.saveId) startBySave.current.set(receipt.saveId, startRef.current);
     setWaiting(false);
     setBackToDraft(wasSubmitted && state === 'draft');
     // Leaving a team: the next team's screen loads its own score.
@@ -268,6 +366,8 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
     const f = formRef.current;
     const existing = savedForTeam(f.teamId);
     if (!existing) return;
+    // Versioned scores: the same saved version is already on screen.
+    if (existing.saveId && existing.saveId === f.receipt?.saveId) return;
     const same = (a: Record<string, number>, b: Record<string, number>) =>
       Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
     const onScreen =
@@ -275,7 +375,10 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       (existing.feedbackWorkedWell || '') === f.feedbackWorked.trim() &&
       (existing.feedbackCouldImprove || '') === f.feedbackImprove.trim() &&
       (existing.state ?? 'submitted') === (f.receipt?.state ?? (f.receipt ? 'submitted' : undefined));
-    if (!onScreen) fillForm(existing);
+    if (onScreen && (!existing.saveId || existing.saveId === f.receipt?.saveId)) return;
+    // Never quietly back to Draft: say so when the other device did it.
+    setOtherBackToDraft(f.receipt?.state === 'submitted' && existing.state === 'draft');
+    fillForm(existing);
   };
   useEffect(() => {
     if (!pinRound) return undefined;
@@ -300,6 +403,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const goToTeam = (id: string) => {
     if (pinRound) saveIfChanged();
     setBackToDraft(false);
+    setOtherBackToDraft(false);
     setSelectedTeamId(id);
   };
 
@@ -403,6 +507,54 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   // MSP-45: whether this phone's last saved score has reached the shared database.
   const cloud = useCloudState();
   const sendState = submissionReceipt ? cloud.sends[submissionReceipt.id] : undefined;
+
+  // Two devices, one judge (PIN rounds): this device's save was refused
+  // because the other device saved a newer version first. The form shows the
+  // newer score; the judge's typing is kept to apply again.
+  const openSubId = currentJudge && selectedTeam ? submissionId(activeRound.id, selectedTeam.id, currentJudge.id) : '';
+  const conflict = pinRound && openSubId ? cloud.conflicts?.[openSubId] : undefined;
+  const conflictNewerId = conflict ? conflict.newer?.saveId ?? '' : null;
+  useEffect(() => {
+    if (!conflict || changedRef.current) return;
+    // Load the newer score if the database's answer hasn't reached the form yet.
+    if ((formRef.current.receipt?.saveId ?? '') !== conflictNewerId) {
+      setOtherBackToDraft(false);
+      fillForm(conflict.newer ?? undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conflictNewerId, !!conflict]);
+  // A save the database accepted is the new starting point: changes made
+  // after it are the judge's own, not yet saved.
+  const acceptedSaveId = submissionReceipt ? cloud.sentSaves?.[submissionReceipt.id] : undefined;
+  useEffect(() => {
+    // Only this exact save, never an earlier one of the same score.
+    if (!pinRound || !submissionReceipt?.saveId || acceptedSaveId !== submissionReceipt.saveId) return;
+    startRef.current = {
+      scores: submissionReceipt.scores,
+      worked: submissionReceipt.feedbackWorkedWell || '',
+      improve: submissionReceipt.feedbackCouldImprove || '',
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinRound, acceptedSaveId, submissionReceipt?.saveId]);
+  const conflictChanges = conflict
+    ? myChanges(conflict, activeRound.rubric.criteria, conflict.mine.saveId ? startBySave.current.get(conflict.mine.saveId) : undefined)
+    : null;
+  // Only what the judge changed goes back in; the newer score keeps the rest.
+  const applyMyChanges = () => {
+    if (!conflict || !conflictChanges) return;
+    const next = { ...scores };
+    for (const c of conflictChanges.criteria) {
+      const v = conflict.mine.scores[c.id];
+      if (v === undefined) delete next[c.id];
+      else next[c.id] = v;
+    }
+    setScores(scoresForRubric(activeRound, next).scores);
+    if (conflictChanges.worked) setFeedbackWorked(conflict.mine.feedbackWorkedWell || '');
+    if (conflictChanges.improve) setFeedbackImprove(conflict.mine.feedbackCouldImprove || '');
+    clearConflict(openSubId);
+    markChanged();
+  };
+  const keepSavedScore = () => clearConflict(openSubId);
   // Approved by Steph (Oct 13): a refused score must never look like a success.
   const refused = cloud.enabled && sendState === 'failed';
   const changedSinceSubmit =
@@ -417,6 +569,8 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
           tone: 'wait',
           text: cloud.connected ? 'Saving…' : 'Saving… No connection. It saves by itself when the connection is back.',
         }
+      : conflict && sendState === 'conflict'
+      ? { tone: 'bad', text: 'Changed on your other device' }
       : !submissionReceipt
       ? null
       : sendState === 'failed'
@@ -789,6 +943,15 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         className={pinRound ? 'bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-3 space-y-3' : undefined}
       >
         {pinRound && <h2 className="font-display font-bold text-sm text-white">Rubric</h2>}
+        {conflict && (
+          <ConflictBox
+            conflict={conflict}
+            changes={conflictChanges!}
+            maxPossible={maxPossible}
+            onUseMine={applyMyChanges}
+            onKeepSaved={keepSavedScore}
+          />
+        )}
         {/* Turns off every score box, button and note box at once. */}
         <fieldset disabled={scoringClosed} aria-label="Scoring form" className="space-y-3.5 min-w-0 border-0 p-0 m-0">
         {pinRound && (
@@ -974,6 +1137,11 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               )}
+            </div>
+          )}
+          {pinRound && otherBackToDraft && !backToDraft && (
+            <div role="alert" className="px-3.5 py-2 text-xs font-semibold border-b bg-tac-gold-950 text-tac-gold-200 border-tac-gold-800">
+              Back to draft on your other device: submit again when it's ready.
             </div>
           )}
           {pinRound && backToDraft && (

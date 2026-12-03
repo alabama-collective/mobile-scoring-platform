@@ -1,9 +1,39 @@
 // EH Round 1 (docs/eh-round1-data-design.md, "Scores follow the judge, not the
 // device"). Plain functions with no database, so they can be tested. cloud.ts
 // does the reading and writing.
-import type { Competition, JudgeScoreSubmission, Round } from '../types';
+import type { Competition, JudgeScoreSubmission, Round, ScoreBase } from '../types';
 import { teamsForJudge } from './booths';
 import { isSubmittedScore } from './scoring';
+
+// ---- Two devices, one judge (PIN rounds) ------------------------------------
+
+// A new id for every save.
+export const newSaveId = (): string =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+// The version fields of a save that started from `base` (the version on the
+// form). No base, or an older score with no version: version 1 from ''.
+export const nextVersion = (base: ScoreBase | null | undefined): { version: number; saveId: string; basedOn: string } => {
+  const basedOn = base?.saveId || '';
+  return { version: basedOn ? (base?.version ?? 0) + 1 : 1, saveId: newSaveId(), basedOn };
+};
+
+// Why the database refused a PIN-round save: 'conflict' when the score it holds
+// is not the version this save started from (the judge's other device, or
+// staff, saved in between); otherwise 'failed' (for example after the close
+// time), as before.
+export const refusalKind = (
+  server: Pick<JudgeScoreSubmission, 'saveId'> | null | undefined,
+  mine: Pick<JudgeScoreSubmission, 'basedOn'>
+): 'conflict' | 'failed' => {
+  // A save with no version (rounds that aren't PIN rounds) is never a conflict.
+  if (mine.basedOn === undefined) return 'failed';
+  // What the database holds now: '' for nothing, or an older score with no version.
+  const held = server?.saveId || '';
+  return held === mine.basedOn ? 'failed' : 'conflict';
+};
 
 // What a floor-board mark holds: that a judge has scored a team, never the score.
 export interface StatusRecordFields {

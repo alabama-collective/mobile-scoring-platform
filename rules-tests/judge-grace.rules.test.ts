@@ -19,6 +19,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { Timestamp, deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { withVersion } from './versionedSave';
 
 const COMP = 'competitions/main';
 const PIN_ROUND = 'round-1';
@@ -57,7 +58,11 @@ const score = (over: Record<string, unknown> = {}) => {
 };
 const judgeB = (over: Record<string, unknown> = {}) =>
   score({ judgeId: 'judge-b', judgeName: 'Judge B', uid: 'phone-b', ...over });
-const save = (db: Db, s: Record<string, unknown>) => setDoc(doc(db, `${COMP}/submissions/${s.id}`), s);
+// Setup only: each save carries the version fields the app adds (versionedSave.ts).
+const save = async (db: Db, s: Record<string, unknown>) => {
+  const path = `${COMP}/submissions/${s.id}`;
+  return setDoc(doc(db, path), await withVersion(env, path, s));
+};
 const phoneA = () => judgeDb('phone-a');
 const phoneB = () => judgeDb('phone-b');
 const judgeRecord = (db: Db, judgeId: string) => doc(db, `rounds/${PIN_ROUND}/judges/${judgeId}`);

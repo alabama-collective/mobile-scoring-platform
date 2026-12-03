@@ -133,7 +133,8 @@ service cloud.firestore {
           let d = request.resource.data;
           return d.keys().hasAll(['id', 'judgeId', 'judgeName', 'teamId', 'roundId', 'scores', 'rawTotal', 'submittedAt', 'uid'])
             && d.keys().hasOnly(['id', 'judgeId', 'judgeName', 'teamId', 'roundId', 'scores', 'rawTotal',
-                                 'feedbackWorkedWell', 'feedbackCouldImprove', 'submittedAt', 'updatedAt', 'uid', 'savedAt', 'state'])
+                                 'feedbackWorkedWell', 'feedbackCouldImprove', 'submittedAt', 'updatedAt', 'uid', 'savedAt', 'state',
+                                 'version', 'saveId', 'basedOn'])
             && d.id == subId
             && subId == d.roundId + '__' + d.teamId + '__' + d.judgeId
             && d.scores is map
@@ -191,6 +192,23 @@ service cloud.firestore {
           let until = exists(roundPath) ? get(roundPath).data.get('graceUntil', {}).get(d.judgeId, null) : null;
           return until is timestamp && request.time < until;
         }
+        // Two devices, one judge (PIN rounds): every save names the saved
+        // version it started from (basedOn = that version's saveId, '' for
+        // none). A save from an out-of-date version is refused, so one device
+        // can never quietly replace the other's newer save, and a queued
+        // offline chain built on an old version is refused as a whole. Old
+        // scores with no version: the first versioned save starts from ''.
+        function versionOk(d) {
+          let old = resource == null ? null : resource.data;
+          let oldId = old == null ? '' : old.get('saveId', '');
+          let oldVersion = old == null ? 0 : old.get('version', 0);
+          return d.keys().hasAll(['version', 'saveId', 'basedOn'])
+            && d.saveId is string && d.saveId.size() > 0
+            && d.basedOn is string && d.basedOn != d.saveId
+            && d.basedOn == oldId
+            && d.version is int
+            && d.version == (oldId == '' ? 1 : oldVersion + 1);
+        }
         function pinScoreOk(d) {
           return pointsOk(d) && onRoundList(d) && (beforeClose(d.roundId) || hasGrace(d));
         }
@@ -206,7 +224,7 @@ service cloud.firestore {
             && d.uid == request.auth.uid
             && roundIsLive(d.roundId)
             && (!pinRound(d.roundId)
-                || (sessionIs(d.judgeId, d.roundId) && d.keys().hasAny(['state']) && pinScoreOk(d)));
+                || (sessionIs(d.judgeId, d.roundId) && d.keys().hasAny(['state']) && pinScoreOk(d) && versionOk(d)));
         }
 
         allow read: if isStaff() || (signedIn() && ownsScore(resource.data));

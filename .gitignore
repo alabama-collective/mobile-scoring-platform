@@ -32,3 +32,10 @@ tsconfig.tsbuildinfo
 .env.production
 .env.local
 .env.*.local
+
+# Scores export, clear and reset files (scripts/scores.ts). They can hold real
+# scores and judge emails: save them to the shared drive, never commit them.
+results_*.csv
+scores-by-judge_*.csv
+full-backup_*.json
+exports/

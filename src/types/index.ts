@@ -63,6 +63,20 @@ export interface JudgeScoreSubmission {
   // EH Round 1, PIN rounds only (docs/eh-round1-data-design.md): a draft saves
   // by itself and never counts. No state means submitted (every older score).
   state?: ScoreState;
+  // Two devices, one judge (PIN rounds): every save names the saved version
+  // it started from, and the database refuses a save from an out-of-date
+  // version. version counts up by 1; saveId is new for every save; basedOn
+  // is the saveId this save started from ('' for none). Older scores and
+  // rounds that aren't PIN rounds have none.
+  version?: number;
+  saveId?: string;
+  basedOn?: string;
+}
+
+// The saved version a device's form started from (PIN rounds).
+export interface ScoreBase {
+  saveId?: string;
+  version?: number;
 }
 
 export type ScoreState = 'draft' | 'submitted';

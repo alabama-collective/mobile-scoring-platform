@@ -63,6 +63,7 @@ const baseCloud = (patch: Partial<CloudState> = {}): CloudState => ({
   roundGrace: {},
   pinDeadline: null,
   round1Sections: [],
+  conflicts: {},
   entries: {},
   clockOffsetMs: 0,
   ...patch,

@@ -32,6 +32,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   query,
@@ -47,6 +48,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { clockOffset } from './countdown';
+import { readConflicts, withConflict, withoutConflict, writeConflicts, type ScoreConflict } from './scoreConflicts';
 import type { Round1Section } from './ehUpload';
 import type { EhEntry } from './pitchVideo';
 import { cloudSettings, isCloudConfigured, COMPETITION_DOC_ID, STAFF_EMAIL } from '../config/firebase';
@@ -55,9 +57,10 @@ import { INITIAL_COMPETITION } from '../data/seedData';
 import type { Competition, JudgeScoreSubmission, Round } from '../types';
 import { applyFinaleTimer, setFinaleTimerSender, type FinaleTimer } from './finaleTimer';
 import { normalizeEmail, type StatusMark, type ViewerScope } from './floorStatus';
-import { isOfflineError, isValidPin, runPinSignIn, type PinSignInResult } from './judgePins';
+import { isOfflineError, isRefusedError, isValidPin, runPinSignIn, type PinSignInResult } from './judgePins';
 import {
   judgeScoreQueries,
+  refusalKind,
   rubricLimitsFor,
   sameLimits,
   scoreWrite,
@@ -68,7 +71,11 @@ import {
   type StatusRecordFields,
 } from './judgeScores';
 
-export type SendState = 'sending' | 'sent' | 'failed';
+// 'conflict': refused because the judge's other device (or staff) saved a
+// newer version first (PIN rounds). See conflicts.
+export type SendState = 'sending' | 'sent' | 'failed' | 'conflict';
+
+export type { ScoreConflict } from './scoreConflicts';
 
 export interface CloudState {
   enabled: boolean;        // false: no Firebase settings, this device only
@@ -77,6 +84,8 @@ export interface CloudState {
   connected: boolean;      // last news from the database came from the server, not the phone's copy
   error?: string;
   sends: Record<string, SendState>; // submission id -> send state on this device
+  conflicts: Record<string, ScoreConflict>; // submission id -> refused out-of-date save
+  sentSaves?: Record<string, string>; // submission id -> saveId of the last save the database accepted
   // Floor support (Steph, Oct 20)
   viewerEmail?: string;               // signed in with Google
   viewerScope?: ViewerScope | null;   // null: checked, not on the approved list
@@ -136,6 +145,7 @@ let state: CloudState = {
   isStaff: false,
   connected: false,
   sends: {},
+  conflicts: readConflicts(),
   statusMarks: [],
   viewers: [],
   pinRounds: {},
@@ -313,6 +323,36 @@ const writeUnsent = (subs: JudgeScoreSubmission[]) => {
   }
 };
 
+// ---- Two devices, one judge (PIN rounds) ------------------------------------
+// A refused out-of-date save is kept on this device, so a refresh doesn't lose
+// the judge's typing. Signing out removes it.
+const pushConflict = (sub: JudgeScoreSubmission, newer: JudgeScoreSubmission | null) => {
+  const conflicts = withConflict(state.conflicts, sub, newer);
+  writeConflicts(conflicts);
+  setState({ sends: { ...state.sends, [sub.id]: 'conflict' }, conflicts });
+};
+export const clearConflict = (id: string) => {
+  if (!state.conflicts[id]) return;
+  const conflicts = withoutConflict(state.conflicts, id);
+  writeConflicts(conflicts);
+  setState({ conflicts });
+};
+
+// Why a save was refused. PIN-round saves carry basedOn: read the score fresh
+// from the database to tell a newer version (conflict) from any other refusal.
+const onSaveRefused = async (sub: JudgeScoreSubmission, e: unknown) => {
+  if (db && isRefusedError(e) && sub.basedOn !== undefined) {
+    try {
+      const snap = await getDocFromServer(doc(submissionsCol(), sub.id));
+      const newer = snap.exists() ? withoutSavedAt(snap.data()) : null;
+      if (refusalKind(newer, sub) === 'conflict') return pushConflict(sub, newer);
+    } catch {
+      /* can't tell: show it as not saved, as before */
+    }
+  }
+  setState({ sends: { ...state.sends, [sub.id]: 'failed' }, error: plainMessage(e) });
+};
+
 const pushSubmission = (sub: JudgeScoreSubmission) => {
   if (!db || !user) {
     writeUnsent([...readUnsent().filter((s) => s.id !== sub.id), sub]);
@@ -335,8 +375,13 @@ const pushSubmission = (sub: JudgeScoreSubmission) => {
   if (status) batch.set(doc(statusCol(sub.roundId), sub.id), statusRecord(status));
   batch
     .commit()
-    .then(() => setState({ sends: { ...state.sends, [sub.id]: 'sent' } }))
-    .catch((e) => setState({ sends: { ...state.sends, [sub.id]: 'failed' }, error: plainMessage(e) }));
+    .then(() =>
+      setState({
+        sends: { ...state.sends, [sub.id]: 'sent' },
+        ...(sub.saveId ? { sentSaves: { ...state.sentSaves, [sub.id]: sub.saveId } } : {}),
+      })
+    )
+    .catch((e) => void onSaveRefused(sub, e));
 };
 
 const flushUnsent = () => {
@@ -1116,6 +1161,9 @@ export const judgePinSignOut = async (): Promise<boolean> => {
     // The judge's PIN-round scores leave this phone's copy, so the next
     // person on the phone cannot see them.
     storageService.removeRoundSubmissions(Object.keys(state.pinRounds).filter((id) => state.pinRounds[id]));
+    // And so does any typing kept from a refused out-of-date save.
+    writeConflicts({});
+    setState({ conflicts: {} });
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });

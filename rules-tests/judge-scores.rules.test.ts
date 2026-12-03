@@ -23,6 +23,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { withVersion } from './versionedSave';
 
 const COMP = 'competitions/main';
 const PIN_ROUND = 'round-1'; // EH Round 1: has a PIN list
@@ -56,16 +57,17 @@ const score = (over: Record<string, unknown> = {}) => {
   return s;
 };
 const scorePath = (s: Record<string, unknown>) => `${COMP}/submissions/${s.id}`;
-const save = (db: Db, s: Record<string, unknown>) => setDoc(doc(db, scorePath(s)), s);
+// Setup only: each save carries the version fields the app adds (versionedSave.ts).
+const save = async (db: Db, s: Record<string, unknown>) => setDoc(doc(db, scorePath(s)), await withVersion(env, scorePath(s), s));
 const scoresOf = (db: Db, judgeId: string, roundId = PIN_ROUND) =>
   getDocs(
     query(collection(db, `${COMP}/submissions`), where('roundId', '==', roundId), where('judgeId', '==', judgeId)),
   );
 
 // The phone saves a score and marks it "in" on the floor board together.
-const saveWithStatus = (db: Db, s: Record<string, unknown>) => {
+const saveWithStatus = async (db: Db, s: Record<string, unknown>) => {
   const b = writeBatch(db);
-  b.set(doc(db, scorePath(s)), s);
+  b.set(doc(db, scorePath(s)), await withVersion(env, scorePath(s), s));
   b.set(doc(db, `${COMP}/rounds/${s.roundId}/status/${s.id}`), {
     roundId: s.roundId,
     teamId: s.teamId,
