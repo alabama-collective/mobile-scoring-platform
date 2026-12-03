@@ -1,9 +1,18 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { judgeScoreQueries, nextScoreState, scoreWrite, scoresLoaded, statusChanges } from '../services/judgeScores';
+import {
+  judgeScoreQueries,
+  nextScoreState,
+  pinRoundSetupWarnings,
+  rubricLimitsFor,
+  scoreWrite,
+  scoresForRubric,
+  scoresLoaded,
+  statusChanges,
+} from '../services/judgeScores';
 import { computeTeamSummaries, exportScoreRows, isSubmittedScore } from '../services/scoring';
 import { missingScores } from '../services/finalists';
 import { storageService } from '../services/storageService';
-import type { JudgeScoreSubmission } from '../types';
+import type { JudgeScoreSubmission, Round } from '../types';
 
 // EH Round 1 (docs/eh-round1-data-design.md, "Scores follow the judge, not the
 // device"): which scores a phone saves and reads, and that only submitted
@@ -167,5 +176,77 @@ describe('scoresLoaded: when a signed-in judge’s saved scores have arrived', (
   it('the offline copy is ready only if it already holds this judge’s scores', () => {
     expect(scoresLoaded({ fromCache: true, size: 3 })).toBe(true);
     expect(scoresLoaded({ fromCache: true, size: 0 })).toBe(false);
+  });
+});
+
+// ---- The rubric copy the database checks (EH Round 1 score rules) ----------
+const roundWith = (n: number): Round => ({
+  id: 'round-1',
+  name: 'Round 1',
+  roundType: 'booth',
+  status: 'live',
+  isLocked: true,
+  rubric: {
+    criteria: Array.from({ length: n }, (_, i) => ({ id: `c${i + 1}`, title: `Category ${i + 1}`, maxPoints: i + 5 })),
+  } as unknown as Round['rubric'],
+});
+
+describe('rubricLimitsFor: the rubric copy', () => {
+  it('lists the categories and their points, padded to 8 slots with max 0', () => {
+    expect(rubricLimitsFor(roundWith(2))).toEqual({
+      ids: ['c1', 'c2', '_unused3', '_unused4', '_unused5', '_unused6', '_unused7', '_unused8'],
+      max: [5, 6, 0, 0, 0, 0, 0, 0],
+    });
+    expect(rubricLimitsFor(roundWith(8))!.ids).toHaveLength(8);
+  });
+
+  it('gives none for more than 8 categories, which the database cannot check', () => {
+    expect(rubricLimitsFor(roundWith(9))).toBeNull();
+  });
+});
+
+describe('pinRoundSetupWarnings', () => {
+  const round = roundWith(2);
+  it('warns when the rubric copy is missing or out of date, and when no close time is set', () => {
+    expect(pinRoundSetupWarnings({ round, storedLimits: undefined, closeAt: null })).toEqual([
+      "Judges can't save scores yet: this round's rubric copy is missing or out of date.",
+      'No close time is set, so judges can save with no deadline. Set "Scores due" below.',
+    ]);
+    const stale = { ...rubricLimitsFor(round)!, max: [10, 6, 0, 0, 0, 0, 0, 0] };
+    expect(pinRoundSetupWarnings({ round, storedLimits: stale, closeAt: '2027-01-05T23:00:00.000Z' })).toHaveLength(1);
+  });
+
+  it('is quiet once both are in place', () => {
+    expect(
+      pinRoundSetupWarnings({ round, storedLimits: rubricLimitsFor(round), closeAt: '2027-01-05T23:00:00.000Z' })
+    ).toEqual([]);
+  });
+
+  it('says a rubric over 8 categories cannot be a PIN round', () => {
+    expect(pinRoundSetupWarnings({ round: roundWith(9), storedLimits: undefined, closeAt: 'x' })[0]).toMatch(
+      /more than 8 rubric categories/
+    );
+  });
+});
+
+describe('A PIN-round save keeps only the rubric’s categories', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    storageService.resetToDefaults();
+  });
+
+  it('drops a category staff removed, and totals the rest', () => {
+    expect(scoresForRubric(roundWith(2), { c1: 4, c2: 6, gone: 9 })).toEqual({ scores: { c1: 4, c2: 6 }, rawTotal: 10 });
+  });
+
+  it('storageService saves a PIN-round score that way; other rounds save as before', () => {
+    const round = storageService.getCompetition().rounds.find((r) => r.roundType === 'booth')!;
+    const [first] = round.rubric.criteria;
+    const base = { judgeId: 'judge-a', judgeName: 'Judge A', teamId: 'team-1', roundId: round.id };
+    const pin = storageService.submitJudgeScore({ ...base, scores: { [first.id]: 4, gone: 9 }, state: 'draft' });
+    expect(pin.scores).toEqual({ [first.id]: 4 });
+    expect(pin.rawTotal).toBe(4);
+    const other = storageService.submitJudgeScore({ ...base, teamId: 'team-3', scores: { [first.id]: 4, gone: 9 } });
+    expect(other.scores).toEqual({ [first.id]: 4, gone: 9 });
   });
 });

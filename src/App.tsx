@@ -13,6 +13,9 @@ import {
   judgePinSignOut,
   watchPinTries,
   unlockJudgePin,
+  writeRubricLimits,
+  watchRoundRecord,
+  setRoundCloseAt,
 } from './services/cloud';
 import { RoundJudgePins } from './components/RoundJudgePins';
 import { round1Judges } from './services/judgePins';
@@ -149,9 +152,12 @@ export const App: React.FC = () => {
     if (!cloud.isStaff || !pinRoundId) return undefined;
     const stopPins = watchRoundPins(pinRoundId);
     const stopTries = watchPinTries();
+    // The round's close time, stored on the round's own record.
+    const stopRound = watchRoundRecord(pinRoundId);
     return () => {
       stopPins();
       stopTries();
+      stopRound();
     };
   }, [cloud.isStaff, pinRoundId]);
 
@@ -174,6 +180,10 @@ export const App: React.FC = () => {
   const handleUpdateRoundStatus = (roundId: string, status: RoundStatus) => {
     const updatedComp = storageService.setRoundStatus(roundId, status);
     setCompetition({ ...updatedComp });
+    // EH Round 1: opening a round writes its rubric copy straight away, so
+    // judges' first saves are never refused for want of it.
+    const opened = updatedComp.rounds.find((r) => r.id === roundId);
+    if (status === 'live' && opened && cloud.isStaff) void writeRubricLimits(opened);
   };
 
   const handleCloneRound1 = () => {
@@ -515,7 +525,15 @@ export const App: React.FC = () => {
                 onUnlock={(judgeId) => unlockJudgePin(judgeId)}
                 onAddJudge={handleAddPinJudge}
                 onSavePin={(judgeId, name, pin) => saveJudgePin(activeRound.id, judgeId, name, pin)}
-                onTogglePinRound={(on) => setPinRound(activeRound.id, on)}
+                onTogglePinRound={async (on) => {
+                  // Turning PIN sign-in on writes the rubric copy first.
+                  if (on) await writeRubricLimits(activeRound);
+                  return setPinRound(activeRound.id, on);
+                }}
+                storedLimits={cloud.rubricLimits?.[activeRound.id]}
+                closeAt={cloud.roundCloseAt?.[activeRound.id] ?? null}
+                onWriteRubricCopy={() => writeRubricLimits(activeRound)}
+                onSaveCloseAt={(iso) => setRoundCloseAt(activeRound.id, iso)}
               />
             )}
 

@@ -10,6 +10,7 @@ import {
 } from '../types';
 import { INITIAL_COMPETITION, BUILT_IN_TEMPLATES } from '../data/seedData';
 import { computeTeamSummaries } from './scoring';
+import { scoresForRubric } from './judgeScores';
 import { isInRegion } from './regions';
 import { boothStandings, finaleRound, missingScores, teamHasRoundScores } from './finalists';
 
@@ -357,6 +358,11 @@ class StorageService {
     payload: Omit<JudgeScoreSubmission, 'id' | 'submittedAt' | 'rawTotal'>
   ): JudgeScoreSubmission {
     const subs = this.getAllSubmissions();
+    // EH Round 1, PIN rounds (they pass a state): only the rubric's categories
+    // are saved, so the database's rubric check never refuses a category
+    // staff have since removed. Other rounds save exactly as before.
+    const round = payload.state ? this.getCompetition().rounds.find((r) => r.id === payload.roundId) : undefined;
+    if (round) payload = { ...payload, scores: scoresForRubric(round, payload.scores).scores };
     const rawTotal = Object.values(payload.scores).reduce((acc, val) => acc + (val || 0), 0);
 
     // Check if an existing submission exists for this judge + team + round

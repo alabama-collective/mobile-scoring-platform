@@ -18,6 +18,9 @@ let cloudState: CloudState;
 const judgePinSignIn = vi.fn<(judgeId: string, roundId: string, pin: string) => Promise<PinSignInResult>>();
 const judgePinSignOut = vi.fn().mockResolvedValue(true);
 
+const writeRubricLimits = vi.fn().mockResolvedValue(true);
+const setRoundCloseAt = vi.fn().mockResolvedValue(true);
+
 vi.mock('../services/cloud', () => ({
   useCloudState: () => cloudState,
   staffSignOut: vi.fn(),
@@ -34,6 +37,9 @@ vi.mock('../services/cloud', () => ({
   judgePinSignOut: () => judgePinSignOut(),
   watchPinTries: () => () => {},
   unlockJudgePin: vi.fn(),
+  watchRoundRecord: () => () => {},
+  writeRubricLimits: (...a: unknown[]) => writeRubricLimits(...a),
+  setRoundCloseAt: (...a: unknown[]) => setRoundCloseAt(...a),
 }));
 
 import App from '../App';
@@ -51,6 +57,8 @@ const baseCloud = (patch: Partial<CloudState> = {}): CloudState => ({
   pinTries: {},
   judgeSession: null,
   pinScoresReady: true,
+  rubricLimits: {},
+  roundCloseAt: {},
   ...patch,
 });
 

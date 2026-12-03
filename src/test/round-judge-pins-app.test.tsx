@@ -14,6 +14,9 @@ const watchPinTries = vi.fn(() => () => {});
 const unlockJudgePin = vi.fn().mockResolvedValue(true);
 let pinTries: Record<string, number> = {};
 
+const writeRubricLimits = vi.fn().mockResolvedValue(true);
+const setRoundCloseAt = vi.fn().mockResolvedValue(true);
+
 vi.mock('../services/cloud', () => ({
   useCloudState: () => ({
     enabled: true,
@@ -39,6 +42,9 @@ vi.mock('../services/cloud', () => ({
   setPinRound: (...a: unknown[]) => setPinRound(...a),
   watchPinTries: () => watchPinTries(),
   unlockJudgePin: (...a: unknown[]) => unlockJudgePin(...a),
+  watchRoundRecord: () => () => {},
+  writeRubricLimits: (...a: unknown[]) => writeRubricLimits(...a),
+  setRoundCloseAt: (...a: unknown[]) => setRoundCloseAt(...a),
 }));
 
 import App from '../App';
@@ -58,6 +64,8 @@ describe('Judge PINs on the admin page', () => {
     // Set here, not only above: restoreAllMocks in afterEach clears it.
     unlockJudgePin.mockReset().mockResolvedValue(true);
     pinTries = {};
+    writeRubricLimits.mockClear();
+    setRoundCloseAt.mockClear();
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -110,5 +118,40 @@ describe('Judge PINs on the admin page', () => {
     fireEvent.click(within(section).getByRole('button', { name: 'Unlock Morgan Hill' }));
     await waitFor(() => expect(unlockJudgePin).toHaveBeenCalledWith('judge-2'));
     expect(await within(section).findByText('Morgan Hill is unlocked. They can enter their PIN again.')).toBeInTheDocument();
+  });
+
+  it('turning on PIN sign-in writes the rubric copy first', async () => {
+    const order: string[] = [];
+    writeRubricLimits.mockImplementationOnce(async () => {
+      order.push('rubric copy');
+      return true;
+    });
+    setPinRound.mockImplementationOnce(async () => {
+      order.push('PIN round on');
+      return true;
+    });
+    render(<App />);
+    const round1 = storageService.getCompetition().rounds.find((r) => r.roundType !== 'finale')!;
+    fireEvent.click(screen.getByRole('switch', { name: 'PIN sign-in for this round' }));
+    await waitFor(() => expect(order).toEqual(['rubric copy', 'PIN round on']));
+    expect(writeRubricLimits).toHaveBeenCalledWith(expect.objectContaining({ id: round1.id }));
+  });
+
+  it('opening the round writes its rubric copy', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<App />);
+    const round1 = storageService.getCompetition().rounds.find((r) => r.roundType !== 'finale')!;
+    fireEvent.click(screen.getByRole('button', { name: /Open Round \(LIVE\)/ }));
+    await waitFor(() => expect(writeRubricLimits).toHaveBeenCalledWith(expect.objectContaining({ id: round1.id, status: 'live' })));
+  });
+
+  it('saving the close time stores Jan 5, 2027, 5:00 PM CT as 2027-01-05T23:00:00Z on the round', async () => {
+    render(<App />);
+    const round1 = storageService.getCompetition().rounds.find((r) => r.roundType !== 'finale')!;
+    const section = screen.getByRole('region', { name: 'Judge PINs' });
+    fireEvent.change(within(section).getByLabelText('Scores due date (Central time)'), { target: { value: '2027-01-05' } });
+    fireEvent.change(within(section).getByLabelText('Scores due time (Central time)'), { target: { value: '17:00' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Save close time' }));
+    await waitFor(() => expect(setRoundCloseAt).toHaveBeenCalledWith(round1.id, '2027-01-05T23:00:00.000Z'));
   });
 });

@@ -94,6 +94,14 @@ beforeEach(async () => {
       competition: { name: 'Practice competition' },
       liveRounds: { [PIN_ROUND]: true, [OTHER_ROUND]: true },
       pinRounds: { [PIN_ROUND]: true },
+      // The rubric copy a PIN round needs (judge-score-limits.rules.test.ts):
+      // c1 out of 10, as the scores below use. Setup only.
+      rubricLimits: {
+        [PIN_ROUND]: {
+          ids: ['c1', '_unused2', '_unused3', '_unused4', '_unused5', '_unused6', '_unused7', '_unused8'],
+          max: [10, 0, 0, 0, 0, 0, 0, 0],
+        },
+      },
     });
     await setDoc(doc(db, `rounds/${PIN_ROUND}/judges/${JUDGE_A}`), { pin: '0000' });
     await setDoc(doc(db, `rounds/${PIN_ROUND}/judges/${JUDGE_B}`), { pin: '0000' });

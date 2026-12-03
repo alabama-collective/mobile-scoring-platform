@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, Unlock, UserPlus } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, CalendarClock, Eye, EyeOff, KeyRound, Lock, Unlock, UserPlus } from 'lucide-react';
 import type { Judge, Round } from '../types';
 import { cleanPinInput, isValidPin, PIN_HELP, sameName } from '../services/judgePins';
+import { pinRoundSetupWarnings, rubricLimitsFor, type RubricLimits } from '../services/judgeScores';
+import { centralToUtc, formatCentral, utcToCentral } from '../services/closeTime';
 
 // EH Round 1 judge PINs (docs/eh-round1-data-design.md, "Sign-in"). Staff add
 // a judge by name, set or change their PIN, and mark the round as a PIN
@@ -101,7 +103,15 @@ export interface RoundJudgePinsProps {
   onSavePin: (judgeId: string, name: string, pin: string) => Promise<boolean> | boolean;
   onTogglePinRound: (on: boolean) => Promise<boolean> | boolean;
   onUnlock: (judgeId: string) => Promise<boolean> | boolean;
+  // EH Round 1 score rules: the rubric copy the database holds for this round,
+  // and the round's close time (UTC; null when none is set).
+  storedLimits?: RubricLimits | null;
+  closeAt?: string | null;
+  onWriteRubricCopy?: () => Promise<boolean> | boolean;
+  onSaveCloseAt?: (iso: string) => Promise<boolean> | boolean;
 }
+
+export const CLOSE_TIME_HELP = 'Enter a date and a time in Central time, for example Jan 5, 2027 and 5:00 PM.';
 
 export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   enabled,
@@ -114,8 +124,21 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   onSavePin,
   onTogglePinRound,
   onUnlock,
+  storedLimits,
+  closeAt,
+  onWriteRubricCopy,
+  onSaveCloseAt,
 }) => {
   const [name, setName] = useState('');
+  // The close time, typed and shown in Central time.
+  const [dueDate, setDueDate] = useState('');
+  const [dueTime, setDueTime] = useState('');
+  useEffect(() => {
+    if (!closeAt) return;
+    const c = utcToCentral(closeAt);
+    setDueDate(c.date);
+    setDueTime(c.time);
+  }, [closeAt]);
   const [pin, setPin] = useState('');
   const [message, setMessage] = useState('');
   const [showPins, setShowPins] = useState(false);
@@ -156,8 +179,33 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
     );
   };
 
+  const writeRubricCopy = async () => {
+    setMessage(
+      onWriteRubricCopy && (await onWriteRubricCopy())
+        ? `Rubric copy saved for ${round.name}. Judges can save scores.`
+        : 'The database did not save that.'
+    );
+  };
+
+  const saveCloseAt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const iso = centralToUtc(dueDate, dueTime);
+    if (!iso) {
+      setMessage(CLOSE_TIME_HELP);
+      return;
+    }
+    setMessage(
+      onSaveCloseAt && (await onSaveCloseAt(iso)) ? `Close time saved: ${formatCentral(iso)}.` : 'The database did not save that.'
+    );
+  };
+
   const toggle = async () => {
     const next = !isPinRound;
+    // The database checks at most 8 rubric categories.
+    if (next && !rubricLimitsFor(round)) {
+      setMessage(`${round.name} has more than 8 rubric categories, so it cannot be a PIN round.`);
+      return;
+    }
     // Turning PIN sign-in on or off changes who a score belongs to.
     if (
       round.status === 'live' &&
@@ -178,6 +226,7 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   };
 
   const withPin = judges.filter((j) => pins[j.id] !== undefined).length;
+  const warnings = pinRoundSetupWarnings({ round, storedLimits, closeAt });
   const lockedCount = judges.filter((j) => (tries[j.id] ?? 0) >= MAX_PIN_TRIES).length;
 
   return (
@@ -218,6 +267,55 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
         <p className="text-xs text-amber-200">This needs the shared database. It works on the live site, not on a single device.</p>
       ) : (
         <>
+          {isPinRound && warnings.length > 0 && (
+            <ul aria-label="PIN round setup warnings" className="space-y-1.5">
+              {warnings.map((w) => (
+                <li
+                  key={w}
+                  className="flex flex-wrap items-center gap-2 text-xs text-amber-200 bg-amber-950/60 border border-amber-800 rounded-xs px-3 py-2"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="flex-1 min-w-0">{w}</span>
+                  {w.startsWith("Judges can't save") && onWriteRubricCopy && (
+                    <button
+                      type="button"
+                      onClick={writeRubricCopy}
+                      className="px-2.5 py-1 bg-tac-gold-500 hover:bg-tac-gold-400 text-tac-ink-950 font-bold rounded-xs"
+                    >
+                      Write rubric copy now
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <form onSubmit={saveCloseAt} className="flex flex-wrap gap-2 items-end" aria-label="Scores due">
+            <div className="text-xs text-tac-stone-300 w-full flex items-center gap-1.5 font-semibold">
+              <CalendarClock className="w-3.5 h-3.5 text-tac-gold-500" /> Scores due (Central time)
+            </div>
+            <input
+              type="date"
+              aria-label="Scores due date (Central time)"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className={inputClass}
+            />
+            <input
+              type="time"
+              aria-label="Scores due time (Central time)"
+              value={dueTime}
+              onChange={(e) => setDueTime(e.target.value)}
+              className={inputClass}
+            />
+            <button type="submit" className="px-2.5 py-1.5 bg-tac-ink-900 hover:bg-tac-ink-700 text-tac-gold-400 font-semibold text-xs rounded-xs">
+              Save close time
+            </button>
+            <span className="text-[11px] text-tac-stone-400 w-full">
+              {closeAt ? `Scores due ${formatCentral(closeAt)}` : 'No close time set'}
+            </span>
+          </form>
+
           <form onSubmit={add} className="flex flex-wrap gap-2 items-end">
             <label className="flex-1 min-w-[12rem] text-xs text-tac-stone-300">
               Judge name

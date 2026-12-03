@@ -141,6 +141,51 @@ service cloud.firestore {
             && d.get('state', 'submitted') in ['draft', 'submitted'];
         }
 
+        // EH Round 1 score rules (docs/eh-round1-data-design.md, "Database
+        // rules for scores"), PIN rounds only. Staff saves write the rubric
+        // copy rubricLimits.{roundId} on the competition: ids and max, padded
+        // to 8 slots (unused slots have max 0), checked slot by slot.
+        function slotOk(s, lim, i) {
+          return !s.keys().hasAny([lim.ids[i]])
+            || (s[lim.ids[i]] is int && s[lim.ids[i]] >= 0 && s[lim.ids[i]] <= lim.max[i]);
+        }
+        function slotFilled(s, lim, i) {
+          return lim.max[i] == 0 || s.keys().hasAny([lim.ids[i]]);
+        }
+        function pointsOk(d) {
+          let comp = get(/databases/$(database)/documents/competitions/$(compId)).data;
+          let lim = comp.get('rubricLimits', {}).get(d.roundId, null);
+          let s = d.scores;
+          return lim != null
+            // Only rubric categories, each a whole number from 0 to its points.
+            && s.keys().hasOnly(lim.ids)
+            && slotOk(s, lim, 0) && slotOk(s, lim, 1) && slotOk(s, lim, 2) && slotOk(s, lim, 3)
+            && slotOk(s, lim, 4) && slotOk(s, lim, 5) && slotOk(s, lim, 6) && slotOk(s, lim, 7)
+            // The total adds up. A missing category counts as 0.
+            && d.rawTotal == s.get(lim.ids[0], 0) + s.get(lim.ids[1], 0) + s.get(lim.ids[2], 0)
+                           + s.get(lim.ids[3], 0) + s.get(lim.ids[4], 0) + s.get(lim.ids[5], 0)
+                           + s.get(lim.ids[6], 0) + s.get(lim.ids[7], 0)
+            // A submitted score has every category; a draft may be partial.
+            && (d.get('state', 'submitted') != 'submitted'
+                || (slotFilled(s, lim, 0) && slotFilled(s, lim, 1) && slotFilled(s, lim, 2) && slotFilled(s, lim, 3)
+                    && slotFilled(s, lim, 4) && slotFilled(s, lim, 5) && slotFilled(s, lim, 6) && slotFilled(s, lim, 7)));
+        }
+        // The judge is on the round's list (the record that holds their PIN).
+        function onRoundList(d) {
+          return exists(/databases/$(database)/documents/rounds/$(d.roundId)/judges/$(d.judgeId));
+        }
+        // Before the round's close time, by the database's own clock. No
+        // close time set: no deadline.
+        function beforeClose(roundId) {
+          let roundPath = /databases/$(database)/documents/rounds/$(roundId);
+          return !exists(roundPath)
+            || !('closeAt' in get(roundPath).data)
+            || request.time < get(roundPath).data.closeAt;
+        }
+        function pinScoreOk(d) {
+          return pointsOk(d) && onRoundList(d) && beforeClose(d.roundId);
+        }
+
         function judgeMaySave() {
           // Judges' phones use the automatic anonymous sign in. A Google sign in
           // (floor support) can never save a score. uid is the device that
@@ -151,7 +196,8 @@ service cloud.firestore {
             && wellFormed()
             && d.uid == request.auth.uid
             && roundIsLive(d.roundId)
-            && (!pinRound(d.roundId) || (sessionIs(d.judgeId, d.roundId) && d.keys().hasAny(['state'])));
+            && (!pinRound(d.roundId)
+                || (sessionIs(d.judgeId, d.roundId) && d.keys().hasAny(['state']) && pinScoreOk(d)));
         }
 
         allow read: if isStaff() || (signedIn() && ownsScore(resource.data));
@@ -167,6 +213,16 @@ service cloud.firestore {
 
     function isJudgePhone() {
       return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    // EH Round 1: the round's own record holds its close time, stored once.
+    // Every signed-in device may read it (judges' countdown); only staff set it.
+    match /rounds/{roundId} {
+      allow read: if signedIn();
+      allow create, update: if isStaff()
+        && request.resource.data.keys().hasOnly(['closeAt', 'updatedAt'])
+        && request.resource.data.closeAt is timestamp;
+      allow delete: if isStaff();
     }
 
     // The PIN, and "this judge is on the Round 1 list". Staff only: a judge's

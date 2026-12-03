@@ -38,6 +38,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -47,13 +48,16 @@ import {
 import { cloudSettings, isCloudConfigured, COMPETITION_DOC_ID, STAFF_EMAIL } from '../config/firebase';
 import { storageService } from './storageService';
 import { INITIAL_COMPETITION } from '../data/seedData';
-import type { Competition, JudgeScoreSubmission } from '../types';
+import type { Competition, JudgeScoreSubmission, Round } from '../types';
 import { applyFinaleTimer, setFinaleTimerSender, type FinaleTimer } from './finaleTimer';
 import { normalizeEmail, type StatusMark, type ViewerScope } from './floorStatus';
 import { isOfflineError, isValidPin, runPinSignIn, type PinSignInResult } from './judgePins';
 import {
   judgeScoreQueries,
+  rubricLimitsFor,
+  sameLimits,
   scoreWrite,
+  type RubricLimits,
   scoresLoaded,
   statusChanges,
   type ScoreQuery,
@@ -86,6 +90,11 @@ export interface CloudState {
   judgeSession?: JudgeSession | null;
   // The signed-in PIN judge's saved scores have arrived on this device.
   pinScoresReady: boolean;
+  // EH Round 1 score rules: the rubric copy the database checks (round id ->
+  // ids and points), and each watched round's close time (round id -> UTC,
+  // null when none is set).
+  rubricLimits: Record<string, RubricLimits>;
+  roundCloseAt: Record<string, string | null>;
 }
 
 export interface JudgeSession {
@@ -107,6 +116,8 @@ let state: CloudState = {
   roundPins: {},
   pinTries: {},
   pinScoresReady: false,
+  rubricLimits: {},
+  roundCloseAt: {},
 };
 const listeners = new Set<() => void>();
 const setState = (patch: Partial<CloudState>) => {
@@ -169,6 +180,15 @@ let pushesInFlight = 0;
 let competitionTimer: ReturnType<typeof setTimeout> | null = null;
 const COMPETITION_SAVE_DELAY_MS = 800;
 
+// The rubric copy for every round the rules can check (8 categories or fewer).
+const allRubricLimits = (comp: Competition): Record<string, RubricLimits> =>
+  Object.fromEntries(
+    comp.rounds.flatMap((r) => {
+      const lim = rubricLimitsFor(r);
+      return lim ? [[r.id, lim]] : [];
+    })
+  );
+
 const pushCompetition = async (comp: Competition) => {
   if (!db || !state.isStaff) return;
   const emails: Record<string, string> = {};
@@ -188,9 +208,12 @@ const pushCompetition = async (comp: Competition) => {
         liveRounds: liveRoundsOf(comp),
         // The database rules use this to keep the finale from Round 1-only viewers.
         roundTypes: Object.fromEntries(comp.rounds.map((r) => [r.id, r.roundType])),
+        // EH Round 1: the rubric copy the database checks scores against.
+        // Every rubric save (and every other staff save) writes it.
+        rubricLimits: allRubricLimits(comp),
         updatedAt: serverTimestamp(),
       },
-      { mergeFields: ['competition', 'liveRounds', 'roundTypes', 'updatedAt'] }
+      { mergeFields: ['competition', 'liveRounds', 'roundTypes', 'rubricLimits', 'updatedAt'] }
     );
     setState({ error: undefined });
   } catch (e) {
@@ -481,7 +504,13 @@ const listen = (u: User) => {
         if (snap.exists()) {
           remoteCompetition = snap.data().competition as Competition;
           applyCompetition();
-          setState({ pinRounds: (snap.data().pinRounds as Record<string, boolean>) ?? {} });
+          setState({
+            pinRounds: (snap.data().pinRounds as Record<string, boolean>) ?? {},
+            rubricLimits: (snap.data().rubricLimits as Record<string, RubricLimits>) ?? {},
+          });
+          // Staff laptop: a PIN round's rubric copy missing or out of date is
+          // written straight away, so a setup step never blocks judges.
+          if (staff) void syncRubricLimits(remoteCompetition, state.rubricLimits);
           refreshJudgeScores();
           // Story F: the finale timer. The start time is the database's own
           // clock, so every phone counts down from the same moment.
@@ -624,6 +653,8 @@ export const startCloud = (): void => {
         pinTries: {},
         judgeSession: undefined,
         pinScoresReady: false,
+        rubricLimits: {},
+        roundCloseAt: {},
       });
       signInAnonymously(auth!).catch((e) => setState({ error: plainMessage(e) }));
       return;
@@ -776,6 +807,63 @@ export const saveJudgePin = async (roundId: string, judgeId: string, name: strin
   if (!db || !state.isStaff || !isValidPin(pin)) return false;
   try {
     await setDoc(doc(roundJudgesCol(roundId), judgeId), { pin: String(pin), name, updatedAt: serverTimestamp() });
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
+  }
+};
+
+// ---- EH Round 1 score rules: rubric copy and close time --------------------
+
+// Staff: write one round's rubric copy now. Called when staff turn on PIN
+// sign-in or open the round; rubric saves write it with the competition.
+export const writeRubricLimits = async (round: Round): Promise<boolean> => {
+  if (!db || !state.isStaff) return false;
+  const lim = rubricLimitsFor(round);
+  if (!lim) return false;
+  try {
+    await setDoc(compRef(), { rubricLimits: { [round.id]: lim } }, { merge: true });
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
+  }
+};
+
+// Staff laptop: write every PIN round's rubric copy that is missing or does
+// not match its rubric.
+const syncRubricLimits = async (comp: Competition | null, stored: Record<string, RubricLimits>) => {
+  if (!comp || !state.isStaff) return;
+  for (const r of comp.rounds) {
+    if (!state.pinRounds[r.id]) continue;
+    const lim = rubricLimitsFor(r);
+    if (lim && !sameLimits(stored[r.id], lim)) await writeRubricLimits(r);
+  }
+};
+
+// Staff page: a round's close time, from the round's own record. Returns the
+// function that stops listening.
+export const watchRoundRecord = (roundId: string): (() => void) => {
+  if (!db || !state.isStaff) return () => {};
+  const stop = onSnapshot(
+    doc(db, 'rounds', roundId),
+    (snap) => {
+      const at = snap.data()?.closeAt as Timestamp | undefined;
+      setState({ roundCloseAt: { ...state.roundCloseAt, [roundId]: at?.toDate ? at.toDate().toISOString() : null } });
+    },
+    (e) => setState({ error: plainMessage(e) })
+  );
+  return () => stop();
+};
+
+// Staff: set a round's close time (UTC), stored once on the round's record.
+export const setRoundCloseAt = async (roundId: string, iso: string): Promise<boolean> => {
+  if (!db || !state.isStaff) return false;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return false;
+  try {
+    await setDoc(doc(db, 'rounds', roundId), { closeAt: Timestamp.fromMillis(ms), updatedAt: serverTimestamp() });
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });

@@ -2,6 +2,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { RoundJudgePins, type RoundJudgePinsProps } from '../components/RoundJudgePins';
 import { isValidPin, PIN_HELP } from '../services/judgePins';
+import { rubricLimitsFor } from '../services/judgeScores';
+import { CLOSE_TIME_HELP } from '../components/RoundJudgePins';
 import type { Judge, Round } from '../types';
 
 // EH Round 1 judge PINs on the staff page (docs/eh-round1-data-design.md).
@@ -30,6 +32,8 @@ const setup = (props: Partial<RoundJudgePinsProps> = {}) => {
     onSavePin: vi.fn().mockResolvedValue(true),
     onTogglePinRound: vi.fn().mockResolvedValue(true),
     onUnlock: vi.fn().mockResolvedValue(true),
+    onWriteRubricCopy: vi.fn().mockResolvedValue(true),
+    onSaveCloseAt: vi.fn().mockResolvedValue(true),
     ...props,
   };
   render(<RoundJudgePins {...all} />);
@@ -189,5 +193,66 @@ describe('Judge PINs without the shared database', () => {
     expect(screen.getByText(/needs the shared database/)).toBeInTheDocument();
     expect(screen.queryByLabelText('Judge name')).not.toBeInTheDocument();
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  });
+});
+
+describe('Judge PINs: close time (Central time)', () => {
+  it('shows the saved close time in Central time, in the boxes and in words', () => {
+    setup({ closeAt: '2027-01-05T23:00:00.000Z' });
+    expect(screen.getByLabelText('Scores due date (Central time)')).toHaveValue('2027-01-05');
+    expect(screen.getByLabelText('Scores due time (Central time)')).toHaveValue('17:00');
+    expect(screen.getByText('Scores due Tue, Jan 5, 2027, 5:00 PM CT')).toBeInTheDocument();
+  });
+
+  it('saves Jan 5, 2027 at 5:00 PM Central as 2027-01-05T23:00:00Z', async () => {
+    const p = setup({ closeAt: null });
+    expect(screen.getByText('No close time set')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Scores due date (Central time)'), { target: { value: '2027-01-05' } });
+    fireEvent.change(screen.getByLabelText('Scores due time (Central time)'), { target: { value: '17:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save close time' }));
+    await waitFor(() => expect(p.onSaveCloseAt).toHaveBeenCalledWith('2027-01-05T23:00:00.000Z'));
+    expect(await screen.findByText('Close time saved: Tue, Jan 5, 2027, 5:00 PM CT.')).toBeInTheDocument();
+  });
+
+  it('refuses a blank date', async () => {
+    const p = setup({ closeAt: null });
+    fireEvent.change(screen.getByLabelText('Scores due time (Central time)'), { target: { value: '17:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save close time' }));
+    expect(await screen.findByText(CLOSE_TIME_HELP)).toBeInTheDocument();
+    expect(p.onSaveCloseAt).not.toHaveBeenCalled();
+  });
+});
+
+describe('Judge PINs: setup warnings for a PIN round', () => {
+  const r = round();
+  it('warns when the rubric copy or the close time is missing, and the button writes the copy', async () => {
+    const p = setup({ isPinRound: true, storedLimits: undefined, closeAt: null });
+    const list = screen.getByRole('list', { name: 'PIN round setup warnings' });
+    expect(list).toHaveTextContent("Judges can't save scores yet: this round's rubric copy is missing or out of date.");
+    expect(list).toHaveTextContent('No close time is set');
+    fireEvent.click(screen.getByRole('button', { name: 'Write rubric copy now' }));
+    await waitFor(() => expect(p.onWriteRubricCopy).toHaveBeenCalled());
+    expect(await screen.findByText('Rubric copy saved for Round 1. Judges can save scores.')).toBeInTheDocument();
+  });
+
+  it('shows no warnings once both are in place', () => {
+    setup({ isPinRound: true, storedLimits: rubricLimitsFor(r), closeAt: '2027-01-05T23:00:00.000Z' });
+    expect(screen.queryByRole('list', { name: 'PIN round setup warnings' })).not.toBeInTheDocument();
+  });
+
+  it('shows no warnings for a round that is not a PIN round', () => {
+    setup({ isPinRound: false, storedLimits: undefined, closeAt: null });
+    expect(screen.queryByRole('list', { name: 'PIN round setup warnings' })).not.toBeInTheDocument();
+  });
+
+  it('will not turn on PIN sign-in for a rubric over 8 categories', async () => {
+    const big: Round = {
+      ...r,
+      rubric: { criteria: Array.from({ length: 9 }, (_, i) => ({ id: `c${i}`, title: `C${i}`, maxPoints: 5 })) } as unknown as Round['rubric'],
+    };
+    const p = setup({ round: big });
+    fireEvent.click(screen.getByRole('switch', { name: 'PIN sign-in for this round' }));
+    expect(await screen.findByText(/more than 8 rubric categories, so it cannot be a PIN round/)).toBeInTheDocument();
+    expect(p.onTogglePinRound).not.toHaveBeenCalled();
   });
 });
