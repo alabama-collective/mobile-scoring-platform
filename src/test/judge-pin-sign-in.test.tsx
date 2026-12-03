@@ -38,6 +38,7 @@ vi.mock('../services/cloud', () => ({
   watchPinTries: () => () => {},
   unlockJudgePin: vi.fn(),
   watchRoundRecord: () => () => {},
+  watchEntries: () => () => {},
   writeRubricLimits: (...a: unknown[]) => writeRubricLimits(...a),
   setRoundCloseAt: (...a: unknown[]) => setRoundCloseAt(...a),
 }));
@@ -61,6 +62,8 @@ const baseCloud = (patch: Partial<CloudState> = {}): CloudState => ({
   roundCloseAt: {},
   roundGrace: {},
   pinDeadline: null,
+  round1Sections: [],
+  entries: {},
   clockOffsetMs: 0,
   ...patch,
 });

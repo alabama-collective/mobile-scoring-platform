@@ -43,6 +43,7 @@ vi.mock('../services/cloud', () => ({
   watchPinTries: () => watchPinTries(),
   unlockJudgePin: (...a: unknown[]) => unlockJudgePin(...a),
   watchRoundRecord: () => () => {},
+  watchEntries: () => () => {},
   writeRubricLimits: (...a: unknown[]) => writeRubricLimits(...a),
   setRoundCloseAt: (...a: unknown[]) => setRoundCloseAt(...a),
 }));

@@ -47,6 +47,8 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { clockOffset } from './countdown';
+import type { Round1Section } from './ehUpload';
+import type { EhEntry } from './pitchVideo';
 import { cloudSettings, isCloudConfigured, COMPETITION_DOC_ID, STAFF_EMAIL } from '../config/firebase';
 import { storageService } from './storageService';
 import { INITIAL_COMPETITION } from '../data/seedData';
@@ -90,6 +92,11 @@ export interface CloudState {
   // Tab 5, a judge's phone in a PIN round: its round's close time and this
   // judge's own grace time (UTC), read from the round's record.
   pinDeadline: { closeAt: string | null; graceUntil: string | null } | null;
+  // Tab 4, the judge screen: the written sections (from the upload) and the
+  // teams' entries this phone has opened. An entry is undefined while it
+  // loads and null when the team has none. Never college or team size.
+  round1Sections: Round1Section[];
+  entries: Record<string, EhEntry | null>;
   // How far the database's clock is ahead of this phone's (ms), so the
   // countdown follows the database, not the phone's clock alone.
   clockOffsetMs: number;
@@ -135,6 +142,8 @@ let state: CloudState = {
   roundPins: {},
   roundGrace: {},
   pinDeadline: null,
+  round1Sections: [],
+  entries: {},
   clockOffsetMs: readClockOffset(),
   pinTries: {},
   pinScoresReady: false,
@@ -592,6 +601,7 @@ const listen = (u: User) => {
           setState({
             pinRounds: (snap.data().pinRounds as Record<string, boolean>) ?? {},
             rubricLimits: (snap.data().rubricLimits as Record<string, RubricLimits>) ?? {},
+            round1Sections: Array.isArray(snap.data().round1Sections) ? (snap.data().round1Sections as Round1Section[]) : [],
           });
           // Staff laptop: a PIN round's rubric copy missing or out of date is
           // written straight away, so a setup step never blocks judges.
@@ -746,6 +756,8 @@ export const startCloud = (): void => {
         roundPins: {},
         roundGrace: {},
         pinDeadline: null,
+        round1Sections: [],
+        entries: {},
         pinTries: {},
         judgeSession: undefined,
         pinScoresReady: false,
@@ -908,6 +920,40 @@ export const saveJudgePin = async (roundId: string, judgeId: string, name: strin
     setState({ error: plainMessage(e) });
     return false;
   }
+};
+
+// ---- Tab 4: the teams' entries (pitch video and written summary) ------------
+
+// The judge screen asks for the open team and the next one, never every
+// team at once (an entry can be up to 900 KB). Entries stay in the phone's
+// offline copy once opened. Returns the function that stops listening.
+const entryWatchers = new Map<string, { count: number; stop: () => void }>();
+export const watchEntries = (teamIds: string[]): (() => void) => {
+  if (!db) return () => {};
+  const ids = [...new Set(teamIds.filter(Boolean))];
+  for (const id of ids) {
+    const w = entryWatchers.get(id);
+    if (w) {
+      w.count++;
+      continue;
+    }
+    const stop = onSnapshot(
+      doc(db, 'entries', id),
+      (snap) => setState({ entries: { ...state.entries, [id]: snap.exists() ? (snap.data() as EhEntry) : null } }),
+      () => setState({ entries: { ...state.entries, [id]: null } })
+    );
+    entryWatchers.set(id, { count: 1, stop });
+  }
+  return () => {
+    for (const id of ids) {
+      const w = entryWatchers.get(id);
+      if (!w) continue;
+      if (--w.count === 0) {
+        w.stop();
+        entryWatchers.delete(id);
+      }
+    }
+  };
 };
 
 // ---- Grace period ------------------------------------------------------------

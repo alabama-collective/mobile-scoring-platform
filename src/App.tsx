@@ -18,6 +18,7 @@ import {
   setRoundCloseAt,
   startGrace,
   endGrace,
+  watchEntries,
 } from './services/cloud';
 import { judgesNeedingGrace } from './services/judgeScores';
 import { RoundJudgePins } from './components/RoundJudgePins';
@@ -356,6 +357,7 @@ export const App: React.FC = () => {
           onSignOut={signOutPinJudge}
           pinRound
           deadline={cloud.pinDeadline}
+          pitch={{ sections: cloud.round1Sections ?? [], entries: cloud.entries ?? {}, watch: watchEntries }}
           clockOffsetMs={cloud.clockOffsetMs ?? 0}
           registerFlush={(flush) => {
             pinFlushRef.current = flush;

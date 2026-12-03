@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { formatCentral } from '../services/closeTime';
 import { countdownFor, type Countdown, type CountdownTone } from '../services/countdown';
+import { PitchPanels } from './PitchPanels';
+import { useWideScreen } from '../hooks/useWideScreen';
+import type { EhEntry } from '../services/pitchVideo';
+import type { Round1Section } from '../services/ehUpload';
 import { Competition, Round, JudgeScoreSubmission } from '../types';
 import { useCloudState } from '../services/cloud';
 import { isSubmittedScore } from '../services/scoring';
@@ -42,6 +46,14 @@ interface JudgeScoringPortalProps {
   // (UTC), and how far the database's clock is ahead of this phone's.
   deadline?: { closeAt: string | null; graceUntil: string | null } | null;
   clockOffsetMs?: number;
+  // Tab 4, PIN rounds: the written sections, the entries this phone has
+  // (undefined while loading, null if a team has none), and a way to ask for
+  // the open and next teams' entries.
+  pitch?: {
+    sections: Round1Section[];
+    entries: Record<string, EhEntry | null>;
+    watch: (teamIds: string[]) => () => void;
+  };
 }
 
 // The countdown box's colours (docs/eh-round1-data-design.md, "Countdown").
@@ -82,7 +94,10 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   registerFlush,
   deadline = null,
   clockOffsetMs = 0,
+  pitch,
 }) => {
+  // Tab 4 (Steph's Canva layout): laptop or narrow screen, PIN rounds only.
+  const wide = useWideScreen() && pinRound;
   // Steph's story D: the Round 1 judge list for Round 1, the finale list for the finale.
   const judges = judgesForRound(competition, activeRound);
 
@@ -120,6 +135,13 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const selectedTeam = teams.find((t) => t.id === selectedTeamId) || teams[0];
   const currentTeamIndex = teams.findIndex((t) => t.id === selectedTeam?.id);
   const nextTeam = currentTeamIndex >= 0 && currentTeamIndex < teams.length - 1 ? teams[currentTeamIndex + 1] : null;
+
+  // Tab 4: the open team's entry, and the next one so switching is instant.
+  const watchPitch = pitch?.watch;
+  useEffect(() => {
+    if (!pinRound || !watchPitch) return undefined;
+    return watchPitch([selectedTeam?.id, nextTeam?.id].filter((x): x is string => !!x));
+  }, [pinRound, watchPitch, selectedTeam?.id, nextTeam?.id]);
 
   // Scoring Form State
   const [scores, setScores] = useState<Record<string, number>>({});
@@ -422,6 +444,58 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const mySubmissions = storageService
     .getAllSubmissions()
     .filter((s) => s.judgeId === currentJudge?.id && s.roundId === activeRound.id);
+  // The thumb stepper (MSP-10): minus, the typed score, plus. Shared by the
+  // full form and the PIN rounds' compact Rubric band.
+  const renderStepper = (criterion: Round['rubric']['criteria'][number], currentScore: number) => (
+        <div className="flex items-center space-x-1.5 bg-tac-ink-950 p-1 rounded-xs border border-tac-ink-700">
+          <button
+            type="button"
+            onClick={() => handleScoreAdjust(criterion.id, -1, criterion.maxPoints)}
+            disabled={currentScore <= 0}
+            className="w-8 h-8 rounded-xs bg-tac-ink-800 hover:bg-tac-ink-700 disabled:opacity-30 disabled:cursor-not-allowed text-white flex items-center justify-center transition-colors active:scale-95"
+            aria-label="Decrease score"
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+
+          <div className="w-12 text-center">
+            {/* Typed entry (MSP-10). Text + numeric keypad rather than type="number",
+                which changes value on scroll-wheel and shows spinners. */}
+            <input
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              value={scores[criterion.id] ?? ''}
+              placeholder="-"
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => handleScoreTyped(criterion.id, e.target.value, criterion.maxPoints)}
+              onKeyDown={(e) => {
+                // Enter (phone "Go") must not submit the whole score sheet
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
+              aria-label={`Score for ${criterion.title}, 0 to ${criterion.maxPoints}`}
+              className="w-full font-display font-black text-base text-tac-gold-400 text-center bg-transparent border-b border-tac-ink-600 hover:border-tac-gold-700 focus:border-tac-gold-500 focus:outline-none rounded-none p-0 leading-tight"
+            />
+            <span className="text-[9px] text-tac-stone-500 uppercase block -mt-0.5">
+              /{criterion.maxPoints}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleScoreAdjust(criterion.id, 1, criterion.maxPoints)}
+            disabled={currentScore >= criterion.maxPoints}
+            className="w-8 h-8 rounded-xs bg-tac-gold-700 hover:bg-tac-gold-600 disabled:opacity-30 disabled:cursor-not-allowed text-tac-ink-900 flex items-center justify-center transition-colors active:scale-95 shadow-tac-xs"
+            aria-label="Increase score"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+  );
+
   // "X of N scored": submitted scores only (a draft is not scored yet).
   const myScored = mySubmissions.filter(isSubmittedScore);
 
@@ -447,7 +521,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   }
 
   return (
-    <div className="max-w-xl mx-auto space-y-3.5 pb-20">
+    <div className={`${pinRound ? 'max-w-6xl' : 'max-w-xl'} mx-auto space-y-3.5 pb-20`}>
       {/* Tab 5, PIN rounds only: the countdown and "X of N scored". */}
       {countdown && <CountdownBox countdown={countdown} />}
       {pinRound && (
@@ -618,6 +692,8 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
       {/* Scorecard (MSP-22): every criterion and its point range at a glance.
           Tap a row to jump to it. Point definitions stay on each criterion below. */}
+      {/* PIN rounds: the Rubric band below shows every category instead. */}
+      {!pinRound && (
       <nav aria-label="Scorecard" className="bg-tac-ink-900 border border-tac-ink-700 rounded-sm divide-y divide-tac-ink-800">
         {activeRound.rubric.criteria.map((c, i) => {
           const val = scores[c.id];
@@ -642,6 +718,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
           );
         })}
       </nav>
+      )}
 
       {/* Confirmation Receipt Banner (MSP-23). PIN rounds use the bar below. */}
       {submissionReceipt && !pinRound && (
@@ -703,10 +780,58 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
           Scoring is closed, so the score boxes and Submit are turned off. Your saved scores are kept.
         </p>
       )}
-      <form onSubmit={handleSubmit}>
+      {/* PIN rounds (Steph's Canva layout): a full-width "Rubric" band with
+          the score box for every category, compact enough to be one band on
+          a laptop, and Submit in it. Other rounds keep today's form. */}
+      <form
+        onSubmit={handleSubmit}
+        {...(pinRound ? { 'aria-label': 'Rubric', role: 'region' } : {})}
+        className={pinRound ? 'bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-3 space-y-3' : undefined}
+      >
+        {pinRound && <h2 className="font-display font-bold text-sm text-white">Rubric</h2>}
         {/* Turns off every score box, button and note box at once. */}
         <fieldset disabled={scoringClosed} aria-label="Scoring form" className="space-y-3.5 min-w-0 border-0 p-0 m-0">
-        {activeRound.rubric.criteria.map((criterion, index) => {
+        {pinRound && (
+          <div
+            data-part="rubric-categories"
+            className="grid gap-2"
+            style={{
+              gridTemplateColumns: wide ? `repeat(${activeRound.rubric.criteria.length}, minmax(0, 1fr))` : 'minmax(0, 1fr)',
+            }}
+          >
+            {activeRound.rubric.criteria.map((criterion, index) => {
+              const currentScore = scores[criterion.id] ?? 0;
+              return (
+                <div
+                  key={criterion.id}
+                  id={`criterion-${criterion.id}`}
+                  className="bg-tac-ink-900 rounded-sm border border-tac-ink-700 p-2.5 space-y-2 min-w-0"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-mono font-bold text-tac-gold-500 block">CATEGORY 0{index + 1}</span>
+                      <h3 className="font-display font-bold text-xs text-tac-stone-100 leading-snug">{criterion.title}</h3>
+                      <span className="text-[10px] text-tac-stone-500">0 to {criterion.maxPoints}</span>
+                    </div>
+                  </div>
+                  {renderStepper(criterion, currentScore)}
+                  {entryNotes[criterion.id] && (
+                    <p role="alert" className="text-xs font-semibold text-red-300">
+                      {entryNotes[criterion.id]}
+                    </p>
+                  )}
+                  {/* The rubric guidance, a tap away so the band stays compact. */}
+                  <details className="text-xs text-tac-stone-300">
+                    <summary className="cursor-pointer text-[11px] text-tac-gold-400">What to listen for</summary>
+                    <p className="italic leading-relaxed mt-1">{criterion.description}</p>
+                    <JudgeBandStrip bands={criterion.scaleAnchors} score={currentScore} />
+                  </details>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {!pinRound && activeRound.rubric.criteria.map((criterion, index) => {
           const currentScore = scores[criterion.id] ?? 0;
 
           // Quick preset buttons (e.g. 10, 8, 6, 4, 2 for a 10-point scale)
@@ -735,54 +860,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
                   </h3>
                 </div>
 
-                {/* Tactile Thumb Stepper Controls (MSP-10: supports >10 pts) */}
-                <div className="flex items-center space-x-1.5 bg-tac-ink-950 p-1 rounded-xs border border-tac-ink-700">
-                  <button
-                    type="button"
-                    onClick={() => handleScoreAdjust(criterion.id, -1, criterion.maxPoints)}
-                    disabled={currentScore <= 0}
-                    className="w-8 h-8 rounded-xs bg-tac-ink-800 hover:bg-tac-ink-700 disabled:opacity-30 disabled:cursor-not-allowed text-white flex items-center justify-center transition-colors active:scale-95"
-                    aria-label="Decrease score"
-                  >
-                    <Minus className="w-4 h-4" />
-                  </button>
-
-                  <div className="w-12 text-center">
-                    {/* Typed entry (MSP-10). Text + numeric keypad rather than type="number",
-                        which changes value on scroll-wheel and shows spinners. */}
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      value={scores[criterion.id] ?? ''}
-                      placeholder="-"
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => handleScoreTyped(criterion.id, e.target.value, criterion.maxPoints)}
-                      onKeyDown={(e) => {
-                        // Enter (phone "Go") must not submit the whole score sheet
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      aria-label={`Score for ${criterion.title}, 0 to ${criterion.maxPoints}`}
-                      className="w-full font-display font-black text-base text-tac-gold-400 text-center bg-transparent border-b border-tac-ink-600 hover:border-tac-gold-700 focus:border-tac-gold-500 focus:outline-none rounded-none p-0 leading-tight"
-                    />
-                    <span className="text-[9px] text-tac-stone-500 uppercase block -mt-0.5">
-                      /{criterion.maxPoints}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleScoreAdjust(criterion.id, 1, criterion.maxPoints)}
-                    disabled={currentScore >= criterion.maxPoints}
-                    className="w-8 h-8 rounded-xs bg-tac-gold-700 hover:bg-tac-gold-600 disabled:opacity-30 disabled:cursor-not-allowed text-tac-ink-900 flex items-center justify-center transition-colors active:scale-95 shadow-tac-xs"
-                    aria-label="Increase score"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </div>
+                {renderStepper(criterion, currentScore)}
               </div>
 
               {entryNotes[criterion.id] && (
@@ -825,8 +903,12 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         })}
 
         {/* Constructive Founder Feedback Section */}
-        <div className="bg-tac-ink-900 rounded-sm border border-tac-ink-700 p-4 space-y-3">
-          <div className="flex items-center space-x-1.5 text-xs text-tac-gold-400 font-semibold">
+        <div
+          className={`bg-tac-ink-900 rounded-sm border border-tac-ink-700 ${
+            wide ? 'p-3 grid grid-cols-2 gap-x-3 gap-y-2' : 'p-4 space-y-3'
+          }`}
+        >
+          <div className={`flex items-center space-x-1.5 text-xs text-tac-gold-400 font-semibold ${wide ? 'col-span-2' : ''}`}>
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Feedback for the founders (optional)</span>
           </div>
@@ -935,6 +1017,11 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         </div>
         </fieldset>
       </form>
+
+      {/* Tab 4: the pitch video and the written summary, below the band. */}
+      {pinRound && pitch && selectedTeam && (
+        <PitchPanels teamName={selectedTeam.name} entry={pitch.entries[selectedTeam.id]} sections={pitch.sections} wide={wide} />
+      )}
     </div>
   );
 };
