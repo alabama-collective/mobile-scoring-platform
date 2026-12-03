@@ -32,6 +32,8 @@ vi.mock('../services/cloud', () => ({
   setPinRound: vi.fn(),
   judgePinSignIn: (judgeId: string, roundId: string, pin: string) => judgePinSignIn(judgeId, roundId, pin),
   judgePinSignOut: () => judgePinSignOut(),
+  watchPinTries: () => () => {},
+  unlockJudgePin: vi.fn(),
 }));
 
 import App from '../App';
@@ -46,6 +48,7 @@ const baseCloud = (patch: Partial<CloudState> = {}): CloudState => ({
   viewers: [],
   pinRounds: { [ROUND]: true },
   roundPins: {},
+  pinTries: {},
   judgeSession: null,
   ...patch,
 });
@@ -182,6 +185,30 @@ describe('Judge PIN sign-in screen', () => {
     expect(screen.getByRole('button', { name: 'Judge B' })).toBeInTheDocument();
   });
 
+  it('8b. Sign out on the scoring screen does the same as "Not you?"', async () => {
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND } });
+    const view = render(<App />);
+    expect(screen.getByRole('button', { name: /Submit Score/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(judgePinSignOut).toHaveBeenCalledTimes(1);
+    // The session record is deleted: back to the name list, not the PIN screen.
+    cloudState = baseCloud({ judgeSession: null });
+    view.rerender(<App />);
+    expect(screen.getByText('Who are you?')).toBeInTheDocument();
+    expect(screen.queryByLabelText('PIN')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Submit Score/ })).not.toBeInTheDocument();
+  });
+
+  it('8c. after Sign out, the judge can tap their name and enter the PIN again', async () => {
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND } });
+    const view = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    cloudState = baseCloud({ judgeSession: null });
+    view.rerender(<App />);
+    tapJudgeA();
+    expect(screen.getByText('Hi, Judge A')).toBeInTheDocument();
+  });
+
   it('9. a round that is not a PIN round keeps the tap-your-name sign-in', () => {
     cloudState = baseCloud({ pinRounds: {} });
     render(<App />);
@@ -190,6 +217,8 @@ describe('Judge PIN sign-in screen', () => {
     expect(screen.getByRole('button', { name: /Submit Score/ })).toBeInTheDocument();
     expect(localStorage.getItem('tac_current_judge_id')).toBe('judge-a');
     expect(judgePinSignIn).not.toHaveBeenCalled();
+    // No session to delete, so no Sign out button.
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
   });
 
   it('10. after a refresh, a phone with a session for this round goes straight to scoring', () => {

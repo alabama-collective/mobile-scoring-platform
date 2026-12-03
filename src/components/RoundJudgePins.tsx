@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Lock, Unlock, UserPlus } from 'lucide-react';
 import type { Judge, Round } from '../types';
 import { cleanPinInput, isValidPin, PIN_HELP, sameName } from '../services/judgePins';
 
@@ -8,6 +8,9 @@ import { cleanPinInput, isValidPin, PIN_HELP, sameName } from '../services/judge
 // round. Each PIN is saved to rounds/{roundId}/judges/{judgeId}, a staff-only
 // record. PINs show only here, and stay hidden until staff press Show PINs,
 // so nothing shows in demos or recordings.
+
+// Five wrong tries lock a name (docs/eh-round1-data-design.md, "Unlocking").
+export const MAX_PIN_TRIES = 5;
 
 const inputClass =
   'bg-tac-ink-950 border border-tac-ink-700 rounded-xs px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-tac-gold-700';
@@ -30,8 +33,11 @@ const JudgePinRow: React.FC<{
   judge: Judge;
   pin: string | undefined;
   showPins: boolean;
+  tries: number;
   onSave: (pin: string) => Promise<void>;
-}> = ({ judge, pin, showPins, onSave }) => {
+  onUnlock: () => Promise<void>;
+}> = ({ judge, pin, showPins, tries, onSave, onUnlock }) => {
+  const locked = tries >= MAX_PIN_TRIES;
   const [typed, setTyped] = useState('');
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,8 +55,27 @@ const JudgePinRow: React.FC<{
             {showPins ? pin : '••••'}
           </span>
         )}
+        {locked ? (
+          <span
+            aria-label={`${judge.name} is locked`}
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded-xs bg-red-950/80 text-red-300 border border-red-800 font-bold"
+          >
+            <Lock className="w-3 h-3" /> Locked
+          </span>
+        ) : (
+          tries > 0 && <span className="text-amber-300">{tries === 1 ? '1 wrong try' : `${tries} wrong tries`}</span>
+        )}
       </span>
       <form onSubmit={save} className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => void onUnlock()}
+          disabled={tries === 0}
+          aria-label={`Unlock ${judge.name}`}
+          className="flex items-center gap-1 px-2.5 py-1.5 bg-tac-ink-800 hover:bg-tac-ink-700 text-tac-stone-200 font-semibold rounded-xs disabled:opacity-40 disabled:hover:bg-tac-ink-800"
+        >
+          <Unlock className="w-3.5 h-3.5" /> Unlock
+        </button>
         <PinInput value={typed} onChange={setTyped} label={`New PIN for ${judge.name}`} />
         <button
           type="submit"
@@ -70,9 +95,12 @@ export interface RoundJudgePinsProps {
   judges: Judge[];
   pins: Record<string, string>;
   isPinRound: boolean;
+  // Each judge's PIN try count (judge id -> count). Missing means 0.
+  tries: Record<string, number>;
   onAddJudge: (name: string, pin: string) => Promise<boolean> | boolean;
   onSavePin: (judgeId: string, name: string, pin: string) => Promise<boolean> | boolean;
   onTogglePinRound: (on: boolean) => Promise<boolean> | boolean;
+  onUnlock: (judgeId: string) => Promise<boolean> | boolean;
 }
 
 export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
@@ -81,9 +109,11 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   judges,
   pins,
   isPinRound,
+  tries,
   onAddJudge,
   onSavePin,
   onTogglePinRound,
+  onUnlock,
 }) => {
   const [name, setName] = useState('');
   const [pin, setPin] = useState('');
@@ -120,6 +150,12 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
     setMessage((await onSavePin(judge.id, judge.name, next)) ? `PIN saved for ${judge.name}.` : 'The database did not save that.');
   };
 
+  const unlock = async (judge: Judge) => {
+    setMessage(
+      (await onUnlock(judge.id)) ? `${judge.name} is unlocked. They can enter their PIN again.` : 'The database did not save that.'
+    );
+  };
+
   const toggle = async () => {
     const next = !isPinRound;
     // Turning PIN sign-in on or off changes who a score belongs to.
@@ -142,6 +178,7 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   };
 
   const withPin = judges.filter((j) => pins[j.id] !== undefined).length;
+  const lockedCount = judges.filter((j) => (tries[j.id] ?? 0) >= MAX_PIN_TRIES).length;
 
   return (
     <section className="bg-tac-ink-800 rounded-sm border border-tac-ink-700 p-5 space-y-4" aria-label="Judge PINs">
@@ -223,6 +260,7 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-tac-stone-400">
                   {withPin} of {judges.length} {judges.length === 1 ? 'judge has' : 'judges have'} a PIN.
+                  {lockedCount > 0 && <span className="text-red-300 font-semibold"> · {lockedCount} locked</span>}
                 </span>
                 <button
                   type="button"
@@ -236,7 +274,15 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
               </div>
               <ul className="space-y-1.5">
                 {judges.map((j) => (
-                  <JudgePinRow key={j.id} judge={j} pin={pins[j.id]} showPins={showPins} onSave={(p) => savePin(j, p)} />
+                  <JudgePinRow
+                    key={j.id}
+                    judge={j}
+                    pin={pins[j.id]}
+                    showPins={showPins}
+                    tries={tries[j.id] ?? 0}
+                    onSave={(p) => savePin(j, p)}
+                    onUnlock={() => unlock(j)}
+                  />
                 ))}
               </ul>
             </>

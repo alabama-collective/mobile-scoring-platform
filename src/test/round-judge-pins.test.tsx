@@ -25,9 +25,11 @@ const setup = (props: Partial<RoundJudgePinsProps> = {}) => {
     judges: [JUDGE_A, JUDGE_B],
     pins: { 'judge-a': '0000' },
     isPinRound: false,
+    tries: {},
     onAddJudge: vi.fn().mockResolvedValue(true),
     onSavePin: vi.fn().mockResolvedValue(true),
     onTogglePinRound: vi.fn().mockResolvedValue(true),
+    onUnlock: vi.fn().mockResolvedValue(true),
     ...props,
   };
   render(<RoundJudgePins {...all} />);
@@ -134,6 +136,50 @@ describe('Judge PINs: the PIN round switch', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'PIN sign-in for this round' }));
     expect(confirm).toHaveBeenCalled();
     expect(p.onTogglePinRound).not.toHaveBeenCalled();
+  });
+});
+
+describe('Judge PINs: locked names and Unlock', () => {
+  it('shows Judge A as locked after 5 wrong tries, and only Judge A', () => {
+    setup({ tries: { 'judge-a': 5 } });
+    expect(screen.getByLabelText('Judge A is locked')).toHaveTextContent('Locked');
+    expect(screen.queryByLabelText('Judge B is locked')).not.toBeInTheDocument();
+  });
+
+  it('shows wrong tries before the lock, with no Locked badge', () => {
+    setup({ tries: { 'judge-a': 2, 'judge-b': 1 } });
+    expect(screen.getByText('2 wrong tries')).toBeInTheDocument();
+    expect(screen.getByText('1 wrong try')).toBeInTheDocument();
+    expect(screen.queryByText('Locked')).not.toBeInTheDocument();
+  });
+
+  it('turns Unlock off for a judge with no tries', () => {
+    setup({ tries: { 'judge-a': 5 } });
+    expect(screen.getByRole('button', { name: 'Unlock Judge A' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Unlock Judge B' })).toBeDisabled();
+  });
+
+  it('Unlock resets Judge A and says so', async () => {
+    const p = setup({ tries: { 'judge-a': 5 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock Judge A' }));
+    await waitFor(() => expect(p.onUnlock).toHaveBeenCalledWith('judge-a'));
+    expect(await screen.findByText('Judge A is unlocked. They can enter their PIN again.')).toBeInTheDocument();
+  });
+
+  it('says so when the database refuses the unlock', async () => {
+    setup({ tries: { 'judge-a': 5 }, onUnlock: vi.fn().mockResolvedValue(false) });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock Judge A' }));
+    expect(await screen.findByText('The database did not save that.')).toBeInTheDocument();
+  });
+
+  it('counts locked judges in the summary line', () => {
+    setup({ tries: { 'judge-a': 5, 'judge-b': 3 } });
+    expect(screen.getByText(/1 of 2 judges have a PIN\./)).toHaveTextContent('1 of 2 judges have a PIN. · 1 locked');
+  });
+
+  it('shows no locked count when nobody is locked', () => {
+    setup({ tries: { 'judge-a': 4 } });
+    expect(screen.queryByText(/locked/)).not.toBeInTheDocument();
   });
 });
 

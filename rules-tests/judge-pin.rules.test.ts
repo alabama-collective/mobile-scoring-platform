@@ -105,6 +105,25 @@ describe('Judge PIN sign in', () => {
     await assertSucceeds(signIn(db, PHONE_A, JUDGE_A));
   });
 
+  // The admin page's Unlock button (unlockJudgePin in src/services/cloud.ts)
+  // sets the count to 0 and clears the stored guess, in one write.
+  it("the Unlock button's write is allowed for staff only, and the judge can then sign in", async () => {
+    await lockJudgeA();
+    const unlock = (db: Db) => updateDoc(doc(db, `pinAttempts/${JUDGE_A}`), { count: 0, guess: '' });
+    // A judge's phone cannot make the same write.
+    await assertFails(unlock(judgeDb(PHONE_A)));
+    // Staff can.
+    await assertSucceeds(unlock(staffDb()));
+    // The name is unlocked: the correct PIN signs in.
+    const db = judgeDb(PHONE_A);
+    await assertSucceeds(tryPin(db, JUDGE_A, PIN, 1, PHONE_A));
+    await assertSucceeds(signIn(db, PHONE_A, JUDGE_A));
+  });
+
+  it('staff cannot unlock a name that has no try record', async () => {
+    await assertFails(updateDoc(doc(staffDb(), `pinAttempts/${JUDGE_B}`), { count: 0, guess: '' }));
+  });
+
   // The phone cannot read the try count, so the sign-in screen offers count 1,
   // then 2, up to 5 (judgePinSignIn in src/services/cloud.ts). Only the right
   // one is accepted, and a refused write is not counted.

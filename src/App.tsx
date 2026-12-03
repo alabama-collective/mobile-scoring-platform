@@ -11,6 +11,8 @@ import {
   setPinRound,
   judgePinSignIn,
   judgePinSignOut,
+  watchPinTries,
+  unlockJudgePin,
 } from './services/cloud';
 import { RoundJudgePins } from './components/RoundJudgePins';
 import { round1Judges } from './services/judgePins';
@@ -139,7 +141,12 @@ export const App: React.FC = () => {
   const pinRoundId = activeTab === 'admin' && activeRound && activeRound.roundType !== 'finale' ? activeRound.id : null;
   useEffect(() => {
     if (!cloud.isStaff || !pinRoundId) return undefined;
-    return watchRoundPins(pinRoundId);
+    const stopPins = watchRoundPins(pinRoundId);
+    const stopTries = watchPinTries();
+    return () => {
+      stopPins();
+      stopTries();
+    };
   }, [cloud.isStaff, pinRoundId]);
 
   // A judge added here goes on the Round 1 roster (their name shows on the
@@ -289,6 +296,12 @@ export const App: React.FC = () => {
     const sessionJudge =
       session && session.roundId === pinLiveRound.id ? competition.judges.find((j) => j.id === session.judgeId) : undefined;
     const picked = competition.judges.find((j) => j.id === pinPickId);
+    // "Not you?" and Sign out: delete this phone's session. The name list
+    // shows once the session record is gone.
+    const signOutPinJudge = () => {
+      setPinPickId(null);
+      void judgePinSignOut();
+    };
     let body: React.ReactNode;
     if (session === undefined) body = <CheckingSignIn />;
     else if (sessionJudge)
@@ -299,6 +312,7 @@ export const App: React.FC = () => {
           activeRound={pinLiveRound}
           lockedJudgeId={sessionJudge.id}
           onScoreSubmitted={() => setRefreshTrigger((prev) => prev + 1)}
+          onSignOut={signOutPinJudge}
         />
       );
     else if (picked)
@@ -318,14 +332,7 @@ export const App: React.FC = () => {
       <div className="min-h-screen bg-tac-ink-900 text-tac-stone-100 flex flex-col font-body">
         <JudgeHeader
           judge={sessionJudge}
-          onNotYou={
-            sessionJudge
-              ? () => {
-                  setPinPickId(null);
-                  void judgePinSignOut();
-                }
-              : undefined
-          }
+          onNotYou={sessionJudge ? signOutPinJudge : undefined}
         />
         <main className="flex-1 w-full mx-auto px-4 py-5 space-y-4">{body}</main>
         <footer className="py-6 text-center">
@@ -486,6 +493,8 @@ export const App: React.FC = () => {
                 judges={round1Judges(competition)}
                 pins={cloud.roundPins ?? {}}
                 isPinRound={!!cloud.pinRounds?.[activeRound.id]}
+                tries={cloud.pinTries ?? {}}
+                onUnlock={(judgeId) => unlockJudgePin(judgeId)}
                 onAddJudge={handleAddPinJudge}
                 onSavePin={(judgeId, name, pin) => saveJudgePin(activeRound.id, judgeId, name, pin)}
                 onTogglePinRound={(on) => setPinRound(activeRound.id, on)}

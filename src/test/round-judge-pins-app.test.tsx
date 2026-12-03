@@ -10,6 +10,9 @@ import { storageService } from '../services/storageService';
 const saveJudgePin = vi.fn().mockResolvedValue(true);
 const setPinRound = vi.fn().mockResolvedValue(true);
 const watchRoundPins = vi.fn((_roundId: string) => () => {});
+const watchPinTries = vi.fn(() => () => {});
+const unlockJudgePin = vi.fn().mockResolvedValue(true);
+let pinTries: Record<string, number> = {};
 
 vi.mock('../services/cloud', () => ({
   useCloudState: () => ({
@@ -22,6 +25,7 @@ vi.mock('../services/cloud', () => ({
     viewers: [],
     pinRounds: {},
     roundPins: {},
+    pinTries,
   }),
   staffSignOut: vi.fn(),
   saveViewer: vi.fn(),
@@ -33,6 +37,8 @@ vi.mock('../services/cloud', () => ({
   watchRoundPins: (roundId: string) => watchRoundPins(roundId),
   saveJudgePin: (...a: unknown[]) => saveJudgePin(...a),
   setPinRound: (...a: unknown[]) => setPinRound(...a),
+  watchPinTries: () => watchPinTries(),
+  unlockJudgePin: (...a: unknown[]) => unlockJudgePin(...a),
 }));
 
 import App from '../App';
@@ -48,6 +54,10 @@ describe('Judge PINs on the admin page', () => {
     saveJudgePin.mockClear();
     setPinRound.mockClear();
     watchRoundPins.mockClear();
+    watchPinTries.mockClear();
+    // Set here, not only above: restoreAllMocks in afterEach clears it.
+    unlockJudgePin.mockReset().mockResolvedValue(true);
+    pinTries = {};
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -88,5 +98,17 @@ describe('Judge PINs on the admin page', () => {
     const round1 = storageService.getCompetition().rounds.find((r) => r.roundType !== 'finale')!;
     fireEvent.click(screen.getByRole('switch', { name: 'PIN sign-in for this round' }));
     await waitFor(() => expect(setPinRound).toHaveBeenCalledWith(round1.id, true));
+  });
+
+  it('shows a locked Round 1 judge, and Unlock resets them', async () => {
+    // Judge A (judge-2, Morgan Hill in the practice data) has used all 5 tries.
+    pinTries = { 'judge-2': 5 };
+    render(<App />);
+    expect(watchPinTries).toHaveBeenCalled();
+    const section = screen.getByRole('region', { name: 'Judge PINs' });
+    expect(within(section).getByLabelText('Morgan Hill is locked')).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole('button', { name: 'Unlock Morgan Hill' }));
+    await waitFor(() => expect(unlockJudgePin).toHaveBeenCalledWith('judge-2'));
+    expect(await within(section).findByText('Morgan Hill is unlocked. They can enter their PIN again.')).toBeInTheDocument();
   });
 });

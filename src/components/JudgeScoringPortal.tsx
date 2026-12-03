@@ -15,6 +15,7 @@ import {
   AlertTriangle,
   Plus,
   Minus,
+  LogOut,
 } from 'lucide-react';
 
 interface JudgeScoringPortalProps {
@@ -24,6 +25,9 @@ interface JudgeScoringPortalProps {
   // MSP-46: set when the judge picked their name on the start screen flow.
   // The name then shows in the judge header, not as a dropdown here.
   lockedJudgeId?: string;
+  // EH Round 1, PIN rounds only: delete this device's session and go back to
+  // the name list. Same as "Not you?" in the header.
+  onSignOut?: () => void;
 }
 
 export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
@@ -31,6 +35,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   activeRound,
   onScoreSubmitted,
   lockedJudgeId,
+  onSignOut,
 }) => {
   // Steph's story D: the Round 1 judge list for Round 1, the finale list for the finale.
   const judges = judgesForRound(competition, activeRound);
@@ -266,6 +271,15 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
             My scores ({mySubmissions.length}/{teams.length})
           </span>
         </button>
+        {onSignOut && (
+          <button
+            onClick={onSignOut}
+            className="flex shrink-0 items-center space-x-1 px-2.5 py-1 bg-tac-ink-900 hover:bg-tac-ink-700 text-tac-stone-300 text-xs rounded-xs border border-tac-ink-700 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5 text-tac-gold-400" />
+            <span>Sign out</span>
+          </button>
+        )}
       </div>
 
       {/* History Drawer if open (MSP-24: Low-stakes score correction) */}

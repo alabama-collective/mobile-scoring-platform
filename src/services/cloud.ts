@@ -71,6 +71,9 @@ export interface CloudState {
   // PIN). PINs stay in memory on the staff page only, never in local storage.
   pinRounds: Record<string, boolean>;
   roundPins: Record<string, string>;
+  // Staff page only: each judge's PIN try count (judge id -> count). Only the
+  // count, never the stored guess, which could be a judge's real PIN.
+  pinTries: Record<string, number>;
   // This phone's PIN session: undefined while checking, null when there is none.
   judgeSession?: JudgeSession | null;
 }
@@ -92,6 +95,7 @@ let state: CloudState = {
   viewers: [],
   pinRounds: {},
   roundPins: {},
+  pinTries: {},
 };
 const listeners = new Set<() => void>();
 const setState = (patch: Partial<CloudState>) => {
@@ -503,6 +507,7 @@ export const startCloud = (): void => {
         viewers: [],
         pinRounds: {},
         roundPins: {},
+        pinTries: {},
         judgeSession: undefined,
       });
       signInAnonymously(auth!).catch((e) => setState({ error: plainMessage(e) }));
@@ -617,6 +622,37 @@ export const watchRoundPins = (roundId: string): (() => void) => {
     stop();
     setState({ roundPins: {} });
   };
+};
+
+// Staff page only: every judge's try count, so staff can see who is locked.
+// Keeps only the count. Returns the function that stops listening.
+export const watchPinTries = (): (() => void) => {
+  if (!db || !state.isStaff) return () => {};
+  const stop = onSnapshot(
+    collection(db, 'pinAttempts'),
+    (snap) =>
+      setState({
+        pinTries: Object.fromEntries(snap.docs.map((d) => [d.id, Number(d.data().count ?? 0)])),
+      }),
+    (e) => setState({ error: plainMessage(e) })
+  );
+  return () => {
+    stop();
+    setState({ pinTries: {} });
+  };
+};
+
+// Staff: unlock a name. The count goes back to 0 and the stored guess is
+// cleared, the only change the staff unlock rule allows.
+export const unlockJudgePin = async (judgeId: string): Promise<boolean> => {
+  if (!db || !state.isStaff) return false;
+  try {
+    await updateDoc(pinAttemptRef(judgeId), { count: 0, guess: '' });
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
+  }
 };
 
 // Staff: give a judge a PIN, or change it. This record also puts the judge
