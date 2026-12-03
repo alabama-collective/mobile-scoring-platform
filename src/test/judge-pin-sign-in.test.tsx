@@ -39,6 +39,8 @@ vi.mock('../services/cloud', () => ({
   unlockJudgePin: vi.fn(),
   watchRoundRecord: () => () => {},
   watchEntries: () => () => {},
+  watchSignedInDevices: () => () => {},
+  signOutJudgeEverywhere: vi.fn(),
   writeRubricLimits: (...a: unknown[]) => writeRubricLimits(...a),
   setRoundCloseAt: (...a: unknown[]) => setRoundCloseAt(...a),
 }));
@@ -64,6 +66,8 @@ const baseCloud = (patch: Partial<CloudState> = {}): CloudState => ({
   pinDeadline: null,
   round1Sections: [],
   conflicts: {},
+  signedInDevices: {},
+  signedOutByStaff: false,
   entries: {},
   clockOffsetMs: 0,
   ...patch,
@@ -567,5 +571,50 @@ describe('A PIN round in Draft', () => {
     render(<App />);
     expect(screen.queryByRole('button', { name: 'Judge A' })).not.toBeInTheDocument();
     expect(screen.queryByText('Enter your 4-digit PIN.')).not.toBeInTheDocument();
+  });
+});
+
+// Staff "Sign out everywhere": a device whose sign-in staff removed goes back
+// to the name list with a message. The judge's own "Not you?" never shows it.
+describe('Signed out by staff', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    window.location.hash = '#/judge';
+    storageService.resetToDefaults();
+    setUpRound1();
+    judgePinSignIn.mockReset();
+  });
+  afterEach(() => {
+    window.location.hash = '';
+  });
+
+  it('shows the name list with "You were signed out by staff. Sign in again with your PIN."', () => {
+    cloudState = baseCloud({ judgeSession: null, signedOutByStaff: true });
+    render(<App />);
+    expect(screen.getByRole('alert')).toHaveTextContent('You were signed out by staff. Sign in again with your PIN.');
+    expect(screen.getByText('Who are you?')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Submit Score/ })).not.toBeInTheDocument();
+  });
+
+  it('the judge\'s own sign-out shows no message', () => {
+    cloudState = baseCloud({ judgeSession: null, signedOutByStaff: false });
+    render(<App />);
+    expect(screen.getByText('Who are you?')).toBeInTheDocument();
+    expect(screen.queryByText(/signed out by staff/)).not.toBeInTheDocument();
+  });
+
+  it('signing in again with the PIN works as normal, and the message goes', async () => {
+    judgePinSignIn.mockResolvedValue('ok');
+    cloudState = baseCloud({ judgeSession: null, signedOutByStaff: true });
+    const view = render(<App />);
+    tapJudgeA();
+    typePin(PIN);
+    fireEvent.click(signInButton());
+    await waitFor(() => expect(judgePinSignIn).toHaveBeenCalledWith('judge-a', ROUND, PIN));
+    // The session arrives; the cloud clears the flag.
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND }, signedOutByStaff: false });
+    view.rerender(<App />);
+    expect(screen.getByRole('button', { name: /Submit Score/ })).toBeInTheDocument();
+    expect(screen.queryByText(/signed out by staff/)).not.toBeInTheDocument();
   });
 });

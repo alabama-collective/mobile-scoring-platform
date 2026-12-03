@@ -48,6 +48,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { clockOffset } from './countdown';
+import { clearAfterStaffSignOut, removedByStaff } from './staffSignOut';
 import { readConflicts, withConflict, withoutConflict, writeConflicts, type ScoreConflict } from './scoreConflicts';
 import type { Round1Section } from './ehUpload';
 import type { EhEntry } from './pitchVideo';
@@ -59,6 +60,8 @@ import { applyFinaleTimer, setFinaleTimerSender, type FinaleTimer } from './fina
 import { normalizeEmail, type StatusMark, type ViewerScope } from './floorStatus';
 import { isOfflineError, isRefusedError, isValidPin, runPinSignIn, type PinSignInResult } from './judgePins';
 import {
+  devicesByJudge,
+  dropAfterStaffSignOut,
   judgeScoreQueries,
   refusalKind,
   rubricLimitsFor,
@@ -112,6 +115,10 @@ export interface CloudState {
   // Staff page only: each judge's PIN try count (judge id -> count). Only the
   // count, never the stored guess, which could be a judge's real PIN.
   pinTries: Record<string, number>;
+  // Staff, PIN rounds: how many devices each judge is signed in on (judge id -> count).
+  signedInDevices: Record<string, number>;
+  // A judge's device: staff removed this device's sign-in ("Sign out everywhere").
+  signedOutByStaff: boolean;
   // This phone's PIN session: undefined while checking, null when there is none.
   judgeSession?: JudgeSession | null;
   // The signed-in PIN judge's saved scores have arrived on this device.
@@ -156,6 +163,8 @@ let state: CloudState = {
   entries: {},
   clockOffsetMs: readClockOffset(),
   pinTries: {},
+  signedInDevices: {},
+  signedOutByStaff: false,
   pinScoresReady: false,
   rubricLimits: {},
   roundCloseAt: {},
@@ -354,6 +363,12 @@ const onSaveRefused = async (sub: JudgeScoreSubmission, e: unknown) => {
 };
 
 const pushSubmission = (sub: JudgeScoreSubmission) => {
+  // Signed out by staff: typing left on the screen is dropped, never sent, and
+  // leaves this device's copy (the screen saves it on closing).
+  if (dropAfterStaffSignOut(state, sub)) {
+    storageService.removeRoundSubmissions([sub.roundId]);
+    return;
+  }
   if (!db || !user) {
     writeUnsent([...readUnsent().filter((s) => s.id !== sub.id), sub]);
     setState({ sends: { ...state.sends, [sub.id]: 'sending' } });
@@ -698,9 +713,19 @@ const listen = (u: User) => {
           }
           // Start reading this judge's scores before the session is announced
           // (which opens the scoring screen).
+          // A session that was there and is now gone, without this device
+          // signing out: staff removed it.
+          const staffRemoved = removedByStaff({
+            hadSession: !!state.judgeSession,
+            hasSession: !!session,
+            selfSignOut,
+            pendingWrite: snap.metadata.hasPendingWrites,
+          });
+          if (!session) selfSignOut = false;
+          if (staffRemoved) onSignedOutByStaff();
           refreshJudgeScores(session);
           watchDeadline(session);
-          setState({ judgeSession: session });
+          setState({ judgeSession: session, ...(session ? { signedOutByStaff: false } : {}) });
         },
         () => {
           refreshJudgeScores(null);
@@ -804,6 +829,7 @@ export const startCloud = (): void => {
         round1Sections: [],
         entries: {},
         pinTries: {},
+        signedInDevices: {},
         judgeSession: undefined,
         pinScoresReady: false,
         rubricLimits: {},
@@ -921,6 +947,54 @@ export const watchRoundPins = (roundId: string): (() => void) => {
     stop();
     setState({ roundPins: {} });
   };
+};
+
+// ---- Staff "Sign out everywhere" (PIN rounds) --------------------------------
+
+// Staff page only: how many devices each judge is signed in on, for one round.
+// Returns the function that stops listening.
+export const watchSignedInDevices = (roundId: string): (() => void) => {
+  if (!db || !state.isStaff) return () => {};
+  const stop = onSnapshot(
+    query(collection(db, 'judgeSessions'), where('roundId', '==', roundId)),
+    (snap) => setState({ signedInDevices: devicesByJudge(snap.docs.map((d) => String(d.data().judgeId))) }),
+    (e) => setState({ error: plainMessage(e) })
+  );
+  return () => {
+    stop();
+    setState({ signedInDevices: {} });
+  };
+};
+
+// Removes every sign-in of one judge, on every device and in any round.
+// Returns how many it removed, or null if the database refused.
+export const signOutJudgeEverywhere = async (judgeId: string): Promise<number | null> => {
+  if (!db || !state.isStaff) return null;
+  try {
+    const snap = await getDocs(query(collection(db, 'judgeSessions'), where('judgeId', '==', judgeId)));
+    for (let i = 0; i < snap.docs.length; i += 400) {
+      const b = writeBatch(db);
+      snap.docs.slice(i, i + 400).forEach((d) => b.delete(d.ref));
+      await b.commit();
+    }
+    return snap.size;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return null;
+  }
+};
+
+// A judge's device: its own sign-out ("Not you?", Sign out, or a new PIN
+// sign-in) sets this first, so a session that disappears without it was
+// removed by staff.
+let selfSignOut = false;
+
+// Signed out by staff: this device is not trusted. The judge's PIN-round
+// scores leave its copy, as on a normal sign-out, and so does any kept typing.
+// Unsaved typing on the screen is dropped (see pushSubmission).
+const onSignedOutByStaff = () => {
+  clearAfterStaffSignOut(state.pinRounds);
+  setState({ signedOutByStaff: true, conflicts: {} });
 };
 
 // Staff page only: every judge's try count, so staff can see who is locked.
@@ -1130,7 +1204,10 @@ export const judgePinSignIn = async (judgeId: string, roundId: string, pin: stri
   const isJudgeDevice = user.isAnonymous && !state.isStaff;
   try {
     // The reset in step 2 needs this phone to have no session yet.
-    if (isJudgeDevice && state.judgeSession) await deleteDoc(judgeSessionRef(uid));
+    if (isJudgeDevice && state.judgeSession) {
+      selfSignOut = true;
+      await deleteDoc(judgeSessionRef(uid));
+    }
   } catch (e) {
     if (isOfflineError(e)) return 'offline';
     setState({ error: plainMessage(e) });
@@ -1157,6 +1234,7 @@ export const judgePinSignIn = async (judgeId: string, roundId: string, pin: stri
 export const judgePinSignOut = async (): Promise<boolean> => {
   if (!db || !user) return false;
   try {
+    selfSignOut = true;
     await deleteDoc(judgeSessionRef(user.uid));
     // The judge's PIN-round scores leave this phone's copy, so the next
     // person on the phone cannot see them.

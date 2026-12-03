@@ -358,8 +358,10 @@ service cloud.firestore {
 
       allow create: if sessionOk();
       // The phone reads its own session to know who is signed in, and
-      // deletes it to sign out.
-      allow read, delete: if signedIn() && request.auth.uid == uid;
+      // deletes it to sign out. Staff can see every session (the device count
+      // on the admin page) and remove them ("Sign out everywhere", for a lost
+      // or borrowed device). A judge's device never sees another's.
+      allow read, delete: if isStaff() || (signedIn() && request.auth.uid == uid);
     }
 
     match /{document=**} {

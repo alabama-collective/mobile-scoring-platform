@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarClock, Eye, EyeOff, KeyRound, Lock, Unlock, UserPlus } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Eye, EyeOff, KeyRound, Lock, LogOut, Unlock, UserPlus } from 'lucide-react';
 import type { Judge, Round } from '../types';
 import { cleanPinInput, isValidPin, PIN_HELP, sameName } from '../services/judgePins';
 import { pinRoundSetupWarnings, rubricLimitsFor, type RubricLimits } from '../services/judgeScores';
@@ -38,7 +38,10 @@ const JudgePinRow: React.FC<{
   tries: number;
   onSave: (pin: string) => Promise<void>;
   onUnlock: () => Promise<void>;
-}> = ({ judge, pin, showPins, tries, onSave, onUnlock }) => {
+  // Staff "Sign out everywhere": devices this judge is signed in on.
+  devices?: number;
+  onSignOutEverywhere?: () => Promise<void>;
+}> = ({ judge, pin, showPins, tries, onSave, onUnlock, devices, onSignOutEverywhere }) => {
   const locked = tries >= MAX_PIN_TRIES;
   const [typed, setTyped] = useState('');
   const save = async (e: React.FormEvent) => {
@@ -78,6 +81,22 @@ const JudgePinRow: React.FC<{
         >
           <Unlock className="w-3.5 h-3.5" /> Unlock
         </button>
+        {onSignOutEverywhere && (
+          <>
+            <span aria-label={`Devices ${judge.name} is signed in on`} className="text-tac-stone-400">
+              {!devices ? 'Not signed in' : devices === 1 ? 'Signed in on 1 device' : `Signed in on ${devices} devices`}
+            </span>
+            <button
+              type="button"
+              onClick={() => void onSignOutEverywhere()}
+              disabled={!devices}
+              aria-label={`Sign out ${judge.name} everywhere`}
+              className="flex items-center gap-1 px-2.5 py-1.5 bg-tac-ink-800 hover:bg-tac-ink-700 text-tac-stone-200 font-semibold rounded-xs disabled:opacity-40 disabled:hover:bg-tac-ink-800"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign out everywhere
+            </button>
+          </>
+        )}
         <PinInput value={typed} onChange={setTyped} label={`New PIN for ${judge.name}`} />
         <button
           type="submit"
@@ -103,6 +122,10 @@ export interface RoundJudgePinsProps {
   onSavePin: (judgeId: string, name: string, pin: string) => Promise<boolean> | boolean;
   onTogglePinRound: (on: boolean) => Promise<boolean> | boolean;
   onUnlock: (judgeId: string) => Promise<boolean> | boolean;
+  // Staff "Sign out everywhere" (PIN rounds): devices per judge, and the
+  // action, which returns how many sign-ins it removed (null if refused).
+  devices?: Record<string, number>;
+  onSignOutEverywhere?: (judgeId: string) => Promise<number | null> | number | null;
   // EH Round 1 score rules: the rubric copy the database holds for this round,
   // and the round's close time (UTC; null when none is set).
   storedLimits?: RubricLimits | null;
@@ -124,6 +147,8 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   onSavePin,
   onTogglePinRound,
   onUnlock,
+  devices,
+  onSignOutEverywhere,
   storedLimits,
   closeAt,
   onWriteRubricCopy,
@@ -176,6 +201,17 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   const unlock = async (judge: Judge) => {
     setMessage(
       (await onUnlock(judge.id)) ? `${judge.name} is unlocked. They can enter their PIN again.` : 'The database did not save that.'
+    );
+  };
+
+  const signOutEverywhere = async (judge: Judge) => {
+    if (!onSignOutEverywhere) return;
+    if (!window.confirm(`Sign ${judge.name} out on every device? Anything they haven't saved on those devices is lost.`)) return;
+    const n = await onSignOutEverywhere(judge.id);
+    setMessage(
+      n === null
+        ? 'The database did not save that. Check the connection and try again.'
+        : `${judge.name} is signed out on ${n === 1 ? '1 device' : `${n} devices`}.`
     );
   };
 
@@ -380,6 +416,8 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
                     tries={tries[j.id] ?? 0}
                     onSave={(p) => savePin(j, p)}
                     onUnlock={() => unlock(j)}
+                    devices={devices?.[j.id] ?? 0}
+                    onSignOutEverywhere={isPinRound && onSignOutEverywhere ? () => signOutEverywhere(j) : undefined}
                   />
                 ))}
               </ul>

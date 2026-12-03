@@ -8,6 +8,8 @@ import { isFinaleJudge } from './booths';
 export const isValidPin = (pin: string): boolean => /^\d{4}$/.test(pin);
 
 export const PIN_HELP = 'A PIN is exactly 4 digits, for example 0427.';
+// Shown on a judge's device after staff use "Sign out everywhere".
+export const SIGNED_OUT_BY_STAFF = 'You were signed out by staff. Sign in again with your PIN.';
 
 // Keep only digits, at most 4, as staff type.
 export const cleanPinInput = (typed: string): string => typed.replace(/\D/g, '').slice(0, 4);

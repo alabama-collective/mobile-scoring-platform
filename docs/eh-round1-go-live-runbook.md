@@ -99,6 +99,8 @@ We're merging early instead of using a separate test site. Read all four section
 6. **Real upload by Dec 16.** Check it with the round in Draft; the PIN screen already keeps out anyone without a PIN.
 7. **Open Round 1 on Dec 18.**
 
+**A lost or borrowed device:** on the admin page, next to the judge's Unlock, use **Sign out everywhere**. It shows how many devices the judge is signed in on, asks to confirm, and signs them out on all of them. Anything not yet saved on those devices is lost. The judge signs in again with their PIN. For practice clean-up, `judgeSessions` is still deleted in the console (section 3).
+
 **If something goes wrong:** revert the merge on GitHub first, then redeploy the old `firestore.rules` from before the merge if needed. Undo the app before the rules.
 
 ## Export files and Git

@@ -35,6 +35,20 @@ export const refusalKind = (
   return held === mine.basedOn ? 'failed' : 'conflict';
 };
 
+// ---- Staff "Sign out everywhere" (PIN rounds) --------------------------------
+
+// The admin page's device count: judge id -> number of signed-in devices.
+export const devicesByJudge = (judgeIds: string[]): Record<string, number> =>
+  judgeIds.reduce<Record<string, number>>((acc, id) => ({ ...acc, [id]: (acc[id] ?? 0) + 1 }), {});
+
+// After staff sign a device out, a PIN-round save from it (the screen saves
+// on closing) is dropped. Rounds that aren't PIN rounds, and staff, are
+// unaffected.
+export const dropAfterStaffSignOut = (
+  state: { signedOutByStaff: boolean; isStaff: boolean; pinRounds: Record<string, boolean> },
+  sub: Pick<JudgeScoreSubmission, 'roundId'>
+): boolean => state.signedOutByStaff && !state.isStaff && !!state.pinRounds[sub.roundId];
+
 // What a floor-board mark holds: that a judge has scored a team, never the score.
 export interface StatusRecordFields {
   roundId: string;

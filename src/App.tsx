@@ -19,10 +19,12 @@ import {
   startGrace,
   endGrace,
   watchEntries,
+  watchSignedInDevices,
+  signOutJudgeEverywhere,
 } from './services/cloud';
 import { judgesNeedingGrace } from './services/judgeScores';
 import { RoundJudgePins } from './components/RoundJudgePins';
-import { round1Judges } from './services/judgePins';
+import { round1Judges, SIGNED_OUT_BY_STAFF } from './services/judgePins';
 import { isSubmittedScore } from './services/scoring';
 import { StaffSignIn } from './components/StaffSignIn';
 import { StartScreen } from './components/StartScreen';
@@ -158,10 +160,13 @@ export const App: React.FC = () => {
     const stopTries = watchPinTries();
     // The round's close time, stored on the round's own record.
     const stopRound = watchRoundRecord(pinRoundId);
+    // Staff "Sign out everywhere": how many devices each judge is signed in on.
+    const stopDevices = watchSignedInDevices(pinRoundId);
     return () => {
       stopPins();
       stopTries();
       stopRound();
+      stopDevices();
     };
   }, [cloud.isStaff, pinRoundId]);
 
@@ -375,7 +380,15 @@ export const App: React.FC = () => {
       );
     else
       body = (
-        <JudgeNamePicker judges={round1Judges(competition)} onPick={(id) => setPinPickId(id)} labelFor={(b) => boothLabel(competition, b)} />
+        <>
+          {/* Staff used "Sign out everywhere" on this device's judge. */}
+          {cloud.signedOutByStaff && (
+            <p role="alert" className="max-w-xl mx-auto text-sm font-semibold text-tac-gold-200 bg-tac-gold-950 border border-tac-gold-800 rounded-sm px-4 py-3">
+              {SIGNED_OUT_BY_STAFF}
+            </p>
+          )}
+          <JudgeNamePicker judges={round1Judges(competition)} onPick={(id) => setPinPickId(id)} labelFor={(b) => boothLabel(competition, b)} />
+        </>
       );
     return (
       <div className="min-h-screen bg-tac-ink-900 text-tac-stone-100 flex flex-col font-body">
@@ -567,6 +580,8 @@ export const App: React.FC = () => {
                 isPinRound={!!cloud.pinRounds?.[activeRound.id]}
                 tries={cloud.pinTries ?? {}}
                 onUnlock={(judgeId) => unlockJudgePin(judgeId)}
+                devices={cloud.signedInDevices ?? {}}
+                onSignOutEverywhere={(judgeId) => signOutJudgeEverywhere(judgeId)}
                 onAddJudge={handleAddPinJudge}
                 onSavePin={(judgeId, name, pin) => saveJudgePin(activeRound.id, judgeId, name, pin)}
                 onTogglePinRound={async (on) => {
