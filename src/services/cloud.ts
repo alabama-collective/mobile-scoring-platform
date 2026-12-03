@@ -47,7 +47,7 @@ import {
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { clockOffset } from './countdown';
+import { clockOffset, deadlineFromRound } from './countdown';
 import { clearAfterStaffSignOut, removedByStaff } from './staffSignOut';
 import { entryWatcher } from './entryWatch';
 import { readConflicts, withConflict, withoutConflict, writeConflicts, type ScoreConflict } from './scoreConflicts';
@@ -626,14 +626,7 @@ const watchDeadline = (session: JudgeSession | null | undefined) => {
   stopDeadline = onSnapshot(
     doc(db, 'rounds', session.roundId),
     (snap) => {
-      const d = snap.data() ?? {};
-      const iso = (t: unknown) => ((t as Timestamp | undefined)?.toDate ? (t as Timestamp).toDate().toISOString() : null);
-      setState({
-        pinDeadline: {
-          closeAt: iso(d.closeAt),
-          graceUntil: iso((d.graceUntil as Record<string, unknown> | undefined)?.[session.judgeId]),
-        },
-      });
+      setState({ pinDeadline: deadlineFromRound(snap.data(), session.judgeId) });
     },
     () => setState({ pinDeadline: null })
   );

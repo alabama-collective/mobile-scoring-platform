@@ -35,7 +35,9 @@ export const countdownFor = (opts: { closeAt: string; graceUntil?: string | null
       return {
         tone: 'yellow',
         headline: `Extra time: due ${formatCentral(opts.graceUntil!, 'short-no-year')}`,
-        note: `Scores are due ${due}.`,
+        // Past tense, so it never reads as a second due date under the
+        // extra time.
+        note: `Scores were due ${due}. The TAC team gave you extra time.`,
       };
     }
     return { tone: 'closed', headline: 'Scoring is closed', note: `Scores were due ${due}.` };
@@ -46,3 +48,17 @@ export const countdownFor = (opts: { closeAt: string; graceUntil?: string | null
   const tone: CountdownTone = days >= 13 ? 'green' : days >= 7 ? 'orange' : 'red';
   return { tone, headline, note: `Scores are due ${due}.` };
 };
+
+// A judge's phone reads the round's record: the close time, and its own
+// grace time only (graceUntil is judge id -> time). A value that is not a
+// time counts as none, as in firestore.rules.
+type TimeLike = { toDate: () => Date };
+const isoOf = (t: unknown): string | null =>
+  t && typeof (t as TimeLike).toDate === 'function' ? (t as TimeLike).toDate().toISOString() : null;
+export const deadlineFromRound = (
+  data: Record<string, unknown> | undefined,
+  judgeId: string
+): { closeAt: string | null; graceUntil: string | null } => ({
+  closeAt: isoOf(data?.closeAt),
+  graceUntil: isoOf((data?.graceUntil as Record<string, unknown> | undefined)?.[judgeId]),
+});

@@ -3,6 +3,7 @@ import { render, screen, act, fireEvent } from '@testing-library/react';
 import { storageService } from '../services/storageService';
 import type { Competition, JudgeScoreSubmission, Round } from '../types';
 import type { CloudState } from '../services/cloud';
+import { TAC_INBOX } from '../components/JudgeShell';
 
 // EH Round 1 Tab 5 (docs/eh-round1-data-design.md, "Countdown" and "Judge
 // status bar"): the countdown box and "X of N scored" on the judge scoring
@@ -31,7 +32,7 @@ const setUp = (): { comp: Competition; round: Round } => {
 
 const renderPortal = (props: Partial<React.ComponentProps<typeof JudgeScoringPortal>> = {}) => {
   const { comp, round } = setUp();
-  render(
+  const view = render(
     <JudgeScoringPortal
       competition={comp}
       activeRound={round}
@@ -41,7 +42,7 @@ const renderPortal = (props: Partial<React.ComponentProps<typeof JudgeScoringPor
       {...props}
     />
   );
-  return { comp, round };
+  return { comp, round, unmount: view.unmount };
 };
 const box = () => screen.getByRole('status', { name: 'Scoring deadline' });
 
@@ -177,7 +178,7 @@ describe('After the close time: scoring turns off for judges without grace', () 
     scoreBoxes().forEach((b) => expect(b).toBeDisabled());
     expect(submit()).toBeDisabled();
     screen.getAllByRole('textbox').filter((t) => form().contains(t)).forEach((t) => expect(t).toBeDisabled());
-    expect(screen.getByText(/Scoring is closed, so the score boxes and Submit are turned off/)).toBeInTheDocument();
+    expect(screen.getByText(/Scoring is closed\. 2 of your teams weren't submitted\./)).toBeInTheDocument();
     // Even a change that gets through is never sent, so no "Not saved".
     typeAndWait();
     fireEvent.submit(form().closest('form')!);
@@ -222,5 +223,105 @@ describe('After the close time: scoring turns off for judges without grace', () 
     renderPortal({ pinRound: false });
     expect(form()).not.toBeDisabled();
     expect(submit()).toBeEnabled();
+  });
+});
+
+describe('January 6, after the close time: what each judge sees', () => {
+  let saved: JudgeScoreSubmission[];
+  beforeEach(() => {
+    saved = [];
+    storageService.setCloudHooks({ onCompetitionSaved: () => {}, onSubmissionSaved: (x) => saved.push(x) });
+    vi.setSystemTime(ct('2027-01-06', '10:00'));
+  });
+  afterEach(() => storageService.setCloudHooks(null));
+
+  // Judge 1's two teams (Booth 3), with every category filled in.
+  const myTeams = () => {
+    const { comp, round } = setUp();
+    const judge = comp.judges.find((j) => j.id === JUDGE)!;
+    const teams = comp.teams.filter((t) => t.boothCategory === judge.boothAssigned);
+    const scores = Object.fromEntries(round.rubric.criteria.map((c) => [c.id, 1]));
+    const save = (teamId: string, state: 'submitted' | 'draft', s: Record<string, number> = scores) =>
+      storageService.submitJudgeScore({ judgeId: JUDGE, judgeName: judge.name, roundId: round.id, teamId, scores: s, state });
+    return { teams, round, save };
+  };
+  const form = () => screen.getByRole('group', { name: 'Scoring form' });
+  const bar = () => screen.queryAllByRole('status').find((s) => /Saved|Draft|Saving/.test(s.textContent ?? '')) ?? null;
+  const noConfusingWords = () => {
+    expect(document.body).not.toHaveTextContent(/days? left|Due today|Extra time/);
+    expect(document.querySelector('[data-tone="yellow"]')).toBeNull();
+  };
+
+  it('a judge who finished, no grace: closed, all submitted, a thank-you, and Next still works', () => {
+    const { teams, round, save } = myTeams();
+    teams.forEach((t) => save(t.id, 'submitted'));
+    renderPortal();
+    saved.length = 0; // only what the screen sends from here on
+    expect(box()).toHaveAttribute('data-tone', 'closed');
+    expect(box()).toHaveTextContent('Scoring is closed');
+    expect(screen.getByLabelText('Teams scored')).toHaveTextContent('2 of 2 scored');
+    expect(bar()).toHaveTextContent(`Saved: Submitted, ${round.rubric.criteria.length}/`);
+    expect(screen.getByText('Scoring is closed. All your scores were submitted. Thank you!')).toBeInTheDocument();
+    expect(screen.queryByText(/Wait for "Saved"/)).not.toBeInTheDocument();
+    expect(form()).toBeDisabled();
+    noConfusingWords();
+    // "Next" only opens the next team, so it still works.
+    const next = screen.getByRole('button', { name: /^Next:/ });
+    expect(next).toBeEnabled();
+    fireEvent.click(next);
+    expect(screen.queryByRole('button', { name: /^Next:/ })).not.toBeInTheDocument(); // on the last team now
+    expect(bar()).toHaveTextContent('Saved: Submitted');
+    expect(saved).toHaveLength(0);
+  });
+
+  it("a judge who didn't finish, no grace: the draft says it wasn't submitted, and the screen says who to contact", () => {
+    const { teams, save } = myTeams();
+    save(teams[0].id, 'draft', {});
+    renderPortal();
+    saved.length = 0; // only what the screen sends from here on
+    expect(box()).toHaveAttribute('data-tone', 'closed');
+    expect(screen.getByLabelText('Teams scored')).toHaveTextContent('0 of 2 scored');
+    // The draft: amber, no check, and never "Saved".
+    expect(bar()).toHaveTextContent('Draft: not submitted');
+    expect(bar()).not.toHaveTextContent('Saved');
+    expect(bar()!.querySelector('svg')).toBeNull();
+    expect(
+      screen.getByText((_, el) =>
+        el?.tagName === 'P' &&
+        el.textContent === "Scoring is closed. 2 of your teams weren't submitted. Need more time? Contact the TAC team at " + TAC_INBOX + '.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Wait for "Saved"/)).not.toBeInTheDocument();
+    noConfusingWords();
+    // The untouched team: no bottom bar at all.
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`#2 ${teams[1].name.split(' ')[0]}`) }));
+    expect(bar()).toBeNull();
+    // Typing sends nothing.
+    fireEvent.change((screen.getAllByLabelText(/^Score for /) as HTMLInputElement[])[0], { target: { value: '7' } });
+    act(() => vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 10));
+    expect(saved).toHaveLength(0);
+  });
+
+  it('one team left says "1 of your teams wasn\'t submitted"', () => {
+    const { teams, save } = myTeams();
+    save(teams[0].id, 'submitted');
+    renderPortal();
+    expect(screen.getByText(/Scoring is closed\. 1 of your teams wasn't submitted\./)).toBeInTheDocument();
+  });
+
+  it('grace for judge A only: A is yellow and can score; B, on the same day, is closed and locked', () => {
+    // Judge A's phone: its own grace time.
+    const a = renderPortal({ deadline: { closeAt: CLOSE_AT, graceUntil: GRACE } });
+    expect(box()).toHaveAttribute('data-tone', 'yellow');
+    expect(box()).toHaveTextContent('Scores were due Tuesday, January 5 at 5:00 PM CT. The TAC team gave you extra time.');
+    expect(form()).not.toBeDisabled();
+    expect(screen.queryByText(/^Scoring is closed\./)).not.toBeInTheDocument();
+    expect(screen.getByText(/Wait for "Saved"/)).toBeInTheDocument();
+    a.unmount();
+    // Judge B's phone: no grace entry of its own.
+    renderPortal();
+    expect(box()).toHaveAttribute('data-tone', 'closed');
+    expect(form()).toBeDisabled();
+    noConfusingWords();
   });
 });

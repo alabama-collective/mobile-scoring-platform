@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { formatCentral } from '../services/closeTime';
 import { countdownFor, type Countdown, type CountdownTone } from '../services/countdown';
 import { PitchPanels } from './PitchPanels';
-import { TAC_INBOX } from './JudgeShell';
+import { TAC_INBOX, TacEmail } from './JudgeShell';
 import { useWideScreen } from '../hooks/useWideScreen';
 import type { EhEntry } from '../services/pitchVideo';
 import type { Round1Section } from '../services/ehUpload';
@@ -576,6 +576,9 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       ? null
       : sendState === 'failed'
       ? { tone: 'bad', text: `Not saved. Contact the TAC team at ${TAC_INBOX}.` }
+      : scoringClosed && !pinSubmitted
+      ? // After the close time a draft is never counted: no green check.
+        { tone: 'wait', text: 'Draft: not submitted' }
       : {
           tone: 'ok',
           text: pinSubmitted ? `Saved: Submitted, ${submissionReceipt.rawTotal}/${maxPossible}` : 'Saved: Draft',
@@ -653,6 +656,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
   // "X of N scored": submitted scores only (a draft is not scored yet).
   const myScored = mySubmissions.filter(isSubmittedScore);
+  const notSubmitted = teams.filter((t) => !myScored.some((s) => s.teamId === t.id)).length;
 
   if (!selectedTeam) {
     const noBooth = activeRound.roundType === 'booth' && !!currentJudge && !isFinaleJudge(currentJudge) && !currentJudge.boothAssigned;
@@ -930,9 +934,17 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       )}
 
       {/* Scoring Form with Thumb-Friendly Controls (MSP-10, MSP-12, MSP-22) */}
+      {/* After the close time (no grace): what is left, and who to ask. */}
       {scoringClosed && (
         <p className="text-sm text-tac-stone-300 bg-tac-ink-800 border border-tac-ink-600 rounded-xs px-3 py-2">
-          Scoring is closed, so the score boxes and Submit are turned off. Your saved scores are kept.
+          {notSubmitted === 0 ? (
+            'Scoring is closed. All your scores were submitted. Thank you!'
+          ) : (
+            <>
+              Scoring is closed. {notSubmitted} of your teams {notSubmitted === 1 ? "wasn't" : "weren't"} submitted. Need more
+              time? Contact the TAC team at <TacEmail />.
+            </>
+          )}
         </p>
       )}
       {/* PIN rounds (Steph's Canva layout): a full-width "Rubric" band with
@@ -1109,9 +1121,12 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
             />
           </div>
         </div>
+        </fieldset>
 
-        {/* Sticky Mobile Submit Bar with Next Team Action (MSP-23, MSP-24) */}
-        <div className="sticky bottom-2 z-40 bg-tac-ink-950 border-2 border-tac-gold-700/80 rounded-sm shadow-tac-lg">
+        {/* Sticky Mobile Submit Bar with Next Team Action (MSP-23, MSP-24).
+            Outside the turned-off area so "Next" still opens the next team
+            after the close time; Submit is turned off on its own. */}
+        <div className="!mt-3.5 sticky bottom-2 z-40 bg-tac-ink-950 border-2 border-tac-gold-700/80 rounded-sm shadow-tac-lg">
           {barStatus && (
             <div
               role="status"
@@ -1150,7 +1165,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
               Back to draft: fill in every category and submit again.
             </div>
           )}
-          {pinRound && (
+          {pinRound && !scoringClosed && (
             <p className="px-3.5 pt-2 text-[11px] text-tac-stone-400">Wait for "Saved" before switching devices.</p>
           )}
           {formError && (
@@ -1176,7 +1191,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
           <button
             type="submit"
-            disabled={pinRound && pinSubmitted}
+            disabled={scoringClosed || (pinRound && pinSubmitted)}
             className="disabled:opacity-60 disabled:cursor-default flex items-center space-x-2 px-6 py-3 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-display font-bold text-xs uppercase tracking-wider rounded-xs shadow-tac-md transition-all active:scale-95"
           >
             <Send className="w-3.5 h-3.5" />
@@ -1184,7 +1199,6 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
           </button>
           </div>
         </div>
-        </fieldset>
       </form>
 
       {/* Tab 4: the pitch video and the written summary, below the band. */}

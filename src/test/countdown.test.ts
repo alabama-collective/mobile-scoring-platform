@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { clockOffset, countdownFor } from '../services/countdown';
+import { clockOffset, countdownFor, deadlineFromRound } from '../services/countdown';
 
 // EH Round 1 countdown (docs/eh-round1-data-design.md, "Countdown"): days
 // left only, in Central calendar days from closeAt. Green Dec 18 to 23,
@@ -57,7 +57,12 @@ describe('After the close time', () => {
   });
 
   it('a judge with grace: yellow, extra time until Wed, Jan 6, 11:59 PM CT', () => {
-    const extra = { tone: 'yellow', headline: 'Extra time: due Wed, Jan 6, 11:59 PM CT' };
+    const extra = {
+      tone: 'yellow',
+      headline: 'Extra time: due Wed, Jan 6, 11:59 PM CT',
+      // Never "Scores are due Jan 5" under a Jan 6 headline.
+      note: 'Scores were due Tuesday, January 5 at 5:00 PM CT. The TAC team gave you extra time.',
+    };
     expect(at('2027-01-05', '17:00', GRACE)).toMatchObject(extra);
     expect(at('2027-01-06', '23:58', GRACE)).toMatchObject(extra);
   });
@@ -96,5 +101,48 @@ describe("The database's clock", () => {
     const offset = clockOffset(ct('2027-01-05', '17:05'), phone);
     expect(countdownFor({ closeAt: CLOSE_AT, nowMs: phone }).tone).toBe('red');
     expect(countdownFor({ closeAt: CLOSE_AT, nowMs: phone + offset })).toMatchObject({ tone: 'closed' });
+  });
+});
+
+describe('From the close time to the end of January 6, checked every 30 minutes', () => {
+  const steps: number[] = [];
+  for (let t = ct('2027-01-05', '17:00'); t <= ct('2027-01-07', '00:00'); t += 30 * 60 * 1000) steps.push(t);
+
+  it('without grace: always closed, never yellow, never days left or "Due today"', () => {
+    for (const nowMs of steps) {
+      const c = countdownFor({ closeAt: CLOSE_AT, nowMs });
+      expect(c.tone).toBe('closed');
+      expect(c.headline).toBe('Scoring is closed');
+      expect(`${c.headline} ${c.note}`).not.toMatch(/days? left|Due today|Extra time/);
+    }
+  });
+
+  it('with grace: yellow until 11:59 PM CT on January 6, then closed', () => {
+    for (const nowMs of steps) {
+      const c = countdownFor({ closeAt: CLOSE_AT, graceUntil: GRACE, nowMs });
+      expect(c.tone).toBe(nowMs < Date.parse(GRACE) ? 'yellow' : 'closed');
+      expect(`${c.headline} ${c.note}`).not.toMatch(/days? left|Due today/);
+    }
+  });
+});
+
+describe("Each judge's phone reads only its own grace from the round record", () => {
+  const time = (iso: string) => ({ toDate: () => new Date(iso) });
+  const round = { closeAt: time(CLOSE_AT), graceUntil: { 'judge-a': time(GRACE) } };
+
+  it('judge A, given grace, gets the grace time', () => {
+    expect(deadlineFromRound(round, 'judge-a')).toEqual({ closeAt: CLOSE_AT, graceUntil: GRACE });
+  });
+
+  it('judge B, not given grace, gets none', () => {
+    expect(deadlineFromRound(round, 'judge-b')).toEqual({ closeAt: CLOSE_AT, graceUntil: null });
+  });
+
+  it('an entry that is not a time is ignored', () => {
+    expect(deadlineFromRound({ ...round, graceUntil: { 'judge-a': 'tomorrow' } }, 'judge-a').graceUntil).toBeNull();
+  });
+
+  it('a round record with no close time or grace', () => {
+    expect(deadlineFromRound(undefined, 'judge-a')).toEqual({ closeAt: null, graceUntil: null });
   });
 });
