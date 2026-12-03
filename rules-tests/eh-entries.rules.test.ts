@@ -1,6 +1,7 @@
 // EH Round 1 teams and written sections (docs/eh-round1-data-design.md):
-// entries/{teamId} (challenge, YouTube link, sections) can be read by any
-// signed-in device, including judges' phones; entriesPrivate/{teamId}
+// entries/{teamId} (challenge, YouTube link, sections) can be read by staff
+// and by a device signed in with a PIN for a judge on a PIN round's list,
+// never by any other anonymous sign-in; entriesPrivate/{teamId}
 // (college, team size) is staff only. Only staff write either. Runs the
 // upload's own writes for the practice sheet against the practice database
 // (npm run test:rules). Made-up data only.
@@ -12,7 +13,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { readXlsx } from '../scripts/xlsx';
 import { PRACTICE_SHEET_PATH } from '../scripts/ehPracticeSheet';
 import { ehUploadWrites, planEhUpload } from '../src/services/ehUpload';
@@ -32,6 +33,15 @@ const strangerDb = () => env.unauthenticatedContext().firestore();
 const clean = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const writes = ehUploadWrites(INITIAL_COMPETITION, planEhUpload(readXlsx(readFileSync(PRACTICE_SHEET_PATH)), 1));
 const teamId = writes.entries[0].id;
+const judgeId = writes.judgeRecords[0].id;
+
+// A PIN session on phone A for the first judge (Judge A) in Round 1, as the
+// PIN sign-in leaves it. Saved with the rules off: the sign-in itself is
+// tested in judge-pin.rules.test.ts.
+const signInPhoneA = (roundId = writes.round1Id) =>
+  env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'judgeSessions/phone-a'), { judgeId, roundId, startedAt: serverTimestamp() });
+  });
 
 // Everything the upload saves, as staff, in one save.
 const upload = async () => {
@@ -73,12 +83,49 @@ describe('The EH upload on the practice database', () => {
   });
 });
 
-describe('entries: judges can read, only staff write', () => {
+describe('entries: staff and PIN-signed-in judges can read, only staff write', () => {
   beforeEach(upload);
 
-  it("a judge's phone and floor support can read a team's entry", async () => {
+  it("staff can read a team's entry", async () => {
+    await assertSucceeds(getDoc(doc(staffDb(), `entries/${teamId}`)));
+  });
+
+  it('a device signed in with a PIN for a judge on the Round 1 list can read it', async () => {
+    await signInPhoneA();
     await assertSucceeds(getDoc(doc(phoneA(), `entries/${teamId}`)));
-    await assertSucceeds(getDoc(doc(viewerDb(), `entries/${teamId}`)));
+  });
+
+  it('an anonymous device with no PIN session cannot read it', async () => {
+    await assertFails(getDoc(doc(phoneA(), `entries/${teamId}`)));
+  });
+
+  it("another device cannot use phone A's session", async () => {
+    await signInPhoneA();
+    const phoneB = env.authenticatedContext('phone-b', { firebase: { sign_in_provider: 'anonymous' } }).firestore();
+    await assertFails(getDoc(doc(phoneB, `entries/${teamId}`)));
+  });
+
+  it('once the judge is removed from the list (or the database is reset), the session no longer reads it', async () => {
+    await signInPhoneA();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), `rounds/${writes.round1Id}/judges/${judgeId}`));
+    });
+    await assertFails(getDoc(doc(phoneA(), `entries/${teamId}`)));
+  });
+
+  it('a session for a round with no PIN list cannot read it', async () => {
+    await signInPhoneA('some-other-round');
+    await assertFails(getDoc(doc(phoneA(), `entries/${teamId}`)));
+  });
+
+  it('after the judge signs out, the device cannot read it', async () => {
+    await signInPhoneA();
+    await assertSucceeds(deleteDoc(doc(phoneA(), 'judgeSessions/phone-a')));
+    await assertFails(getDoc(doc(phoneA(), `entries/${teamId}`)));
+  });
+
+  it('floor support cannot read it', async () => {
+    await assertFails(getDoc(doc(viewerDb(), `entries/${teamId}`)));
   });
 
   it('someone not signed in cannot read it', async () => {

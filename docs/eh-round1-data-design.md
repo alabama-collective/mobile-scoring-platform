@@ -57,7 +57,7 @@ Phones keep the automatic anonymous sign-in the app uses today. Entering a PIN c
 
 ## Teams and written sections
 
-- `entries/{teamId}`: `challenge`, `youtubeUrl`, `sections` (each section's key mapped to its text). Judges can read it.
+- `entries/{teamId}`: `challenge`, `youtubeUrl`, `sections` (each section's key mapped to its text). Only staff, and a device signed in with a PIN for a judge on the round's list, can read it.
 - `entriesPrivate/{teamId}`: staff-only. `college`, `teamSize`. The export reads it. It is a separate record because the rules can hide a whole record but not one field.
 - The section list lives on the competition record as `round1Sections: [{key, heading, order}]`. The bulk upload builds it from the sheet's column headers, and the judge screen draws whatever it says. Adding, renaming or reordering sections needs no code change.
 - The team count comes from the upload. It is never fixed in the code.

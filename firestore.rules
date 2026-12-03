@@ -243,12 +243,21 @@ service cloud.firestore {
     }
 
     // EH Round 1 teams and written sections (docs/eh-round1-data-design.md).
-    // A team's entry (challenge, YouTube link, sections) can be read by any
-    // signed-in device, as the competition record can; only staff (the bulk
-    // upload) write it. College and team size live in entriesPrivate, staff
-    // only, because the rules can hide a whole record but not one field.
+    // A team's entry (challenge, YouTube link, sections) can be read by staff,
+    // and by a device signed in with a PIN: its session names a judge who is
+    // still on that round's PIN list (only PIN rounds have that list). Any
+    // other anonymous sign-in, and floor support, cannot read it. Only staff
+    // (the bulk upload) write it. College and team size live in
+    // entriesPrivate, staff only, because the rules can hide a whole record
+    // but not one field.
     match /entries/{teamId} {
-      allow read: if signedIn();
+      function hasPinSession() {
+        let session = /databases/$(database)/documents/judgeSessions/$(request.auth.uid);
+        return isJudgePhone()
+          && exists(session)
+          && exists(/databases/$(database)/documents/rounds/$(get(session).data.roundId)/judges/$(get(session).data.judgeId));
+      }
+      allow read: if isStaff() || hasPinSession();
       allow create, update: if isStaff()
         && request.resource.data.keys().hasOnly(['challenge', 'youtubeUrl', 'sections', 'updatedAt'])
         && request.resource.data.sections is map;

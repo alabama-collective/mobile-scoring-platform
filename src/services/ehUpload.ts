@@ -308,7 +308,7 @@ export interface EhUploadWrites {
   competition: Competition;
   round1Id: string;
   round1Sections: Round1Section[];
-  // entries/{teamId}: judges can read it.
+  // entries/{teamId}: staff and PIN-signed-in judges can read it.
   entries: { id: string; data: { challenge: string; youtubeUrl: string; sections: Record<string, string> } }[];
   // entriesPrivate/{teamId}: staff only; the export reads it.
   entriesPrivate: { id: string; data: { college: string; teamSize: number } }[];

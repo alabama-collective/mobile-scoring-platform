@@ -49,6 +49,7 @@ import {
 } from 'firebase/firestore';
 import { clockOffset } from './countdown';
 import { clearAfterStaffSignOut, removedByStaff } from './staffSignOut';
+import { entryWatcher } from './entryWatch';
 import { readConflicts, withConflict, withoutConflict, writeConflicts, type ScoreConflict } from './scoreConflicts';
 import type { Round1Section } from './ehUpload';
 import type { EhEntry } from './pitchVideo';
@@ -1045,35 +1046,24 @@ export const saveJudgePin = async (roundId: string, judgeId: string, name: strin
 
 // The judge screen asks for the open team and the next one, never every
 // team at once (an entry can be up to 900 KB). Entries stay in the phone's
-// offline copy once opened. Returns the function that stops listening.
-const entryWatchers = new Map<string, { count: number; stop: () => void }>();
-export const watchEntries = (teamIds: string[]): (() => void) => {
-  if (!db) return () => {};
-  const ids = [...new Set(teamIds.filter(Boolean))];
-  for (const id of ids) {
-    const w = entryWatchers.get(id);
-    if (w) {
-      w.count++;
-      continue;
-    }
-    const stop = onSnapshot(
-      doc(db, 'entries', id),
-      (snap) => setState({ entries: { ...state.entries, [id]: snap.exists() ? (snap.data() as EhEntry) : null } }),
-      () => setState({ entries: { ...state.entries, [id]: null } })
-    );
-    entryWatchers.set(id, { count: 1, stop });
+// offline copy once opened. Only a device with a PIN sign-in may read them;
+// a refused read goes back to "Loading" (src/services/entryWatch.ts).
+// Returns the function that stops listening.
+const watchEntry = entryWatcher(
+  (id, onData, onRefused) =>
+    db
+      ? onSnapshot(
+          doc(db, 'entries', id),
+          (snap) => onData(snap.exists() ? (snap.data() as EhEntry) : null),
+          onRefused
+        )
+      : () => {},
+  (id, entry) => {
+    const { [id]: _old, ...rest } = state.entries;
+    setState({ entries: entry === undefined ? rest : { ...rest, [id]: entry } });
   }
-  return () => {
-    for (const id of ids) {
-      const w = entryWatchers.get(id);
-      if (!w) continue;
-      if (--w.count === 0) {
-        w.stop();
-        entryWatchers.delete(id);
-      }
-    }
-  };
-};
+);
+export const watchEntries = (teamIds: string[]): (() => void) => (db ? watchEntry(teamIds) : () => {});
 
 // ---- Grace period ------------------------------------------------------------
 
