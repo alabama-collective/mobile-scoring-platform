@@ -1,6 +1,7 @@
 // EH Round 1 grace period (docs/eh-round1-data-design.md, "Database rules for
-// scores"): the yellow staff button sets graceUntil on each judge who has not
-// finished. A judge with graceUntil can still save until that time; everyone
+// scores"): the yellow staff button sets graceUntil for each judge who has not
+// finished, on the round's own record (rounds/{roundId}.graceUntil.{judgeId}),
+// beside closeAt, so the judge's phone can read it for the countdown. A judge with graceUntil can still save until that time; everyone
 // else stays closed. Only staff turn grace on or off. Rounds that aren't PIN
 // rounds keep today's rules. Runs against the practice database only
 // (npm run test:rules). Practice data only: Judge A, Judge B, PIN 0000.
@@ -10,7 +11,7 @@
 // runs to an hour from now. The real Jan 6, 11:59 PM CT value is checked in
 // src/test/close-time.test.ts.
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertFails,
   assertSucceeds,
@@ -60,6 +61,7 @@ const save = (db: Db, s: Record<string, unknown>) => setDoc(doc(db, `${COMP}/sub
 const phoneA = () => judgeDb('phone-a');
 const phoneB = () => judgeDb('phone-b');
 const judgeRecord = (db: Db, judgeId: string) => doc(db, `rounds/${PIN_ROUND}/judges/${judgeId}`);
+const roundRecord = (db: Db) => doc(db, `rounds/${PIN_ROUND}`);
 
 // Set up with the rules off: the close time an hour ago, and Judge A given
 // grace (unless the test says otherwise). Judge B has none.
@@ -72,13 +74,12 @@ const seed = (setup: { closeAtMs?: number; graceAMs?: number | null; live?: bool
       pinRounds: { [PIN_ROUND]: true },
       rubricLimits: { [PIN_ROUND]: RUBRIC_COPY },
     });
-    await setDoc(doc(db, `rounds/${PIN_ROUND}`), { closeAt: Timestamp.fromMillis(setup.closeAtMs ?? Date.now() - HOUR_MS) });
     const graceA = setup.graceAMs === undefined ? Date.now() + HOUR_MS : setup.graceAMs;
-    await setDoc(doc(db, `rounds/${PIN_ROUND}/judges/judge-a`), {
-      pin: '0000',
-      name: 'Judge A',
-      ...(graceA === null ? {} : { graceUntil: Timestamp.fromMillis(graceA) }),
+    await setDoc(doc(db, `rounds/${PIN_ROUND}`), {
+      closeAt: Timestamp.fromMillis(setup.closeAtMs ?? Date.now() - HOUR_MS),
+      ...(graceA === null ? {} : { graceUntil: { 'judge-a': Timestamp.fromMillis(graceA) } }),
     });
+    await setDoc(doc(db, `rounds/${PIN_ROUND}/judges/judge-a`), { pin: '0000', name: 'Judge A' });
     await setDoc(doc(db, `rounds/${PIN_ROUND}/judges/judge-b`), { pin: '0000', name: 'Judge B' });
     const session = (judgeId: string) => ({ judgeId, roundId: PIN_ROUND, startedAt: new Date() });
     await setDoc(doc(db, 'judgeSessions/phone-a'), session('judge-a'));
@@ -140,20 +141,29 @@ describe('Only staff turn grace on or off', () => {
   it('4. staff set and remove graceUntil; judges and floor support cannot', async () => {
     const until = Timestamp.fromMillis(Date.now() + HOUR_MS);
     // Staff: on for Judge B, then off for Judge A.
-    await assertSucceeds(setDoc(judgeRecord(staffDb(), 'judge-b'), { graceUntil: until }, { merge: true }));
-    await assertSucceeds(updateDoc(judgeRecord(staffDb(), 'judge-a'), { graceUntil: deleteField() }));
-    // A judge's phone: not on her own record, not on another's, no removing,
-    // no reading.
-    await assertFails(setDoc(judgeRecord(phoneB(), 'judge-b'), { graceUntil: until }, { merge: true }));
-    await assertFails(setDoc(judgeRecord(phoneA(), 'judge-b'), { graceUntil: until }, { merge: true }));
-    await assertFails(updateDoc(judgeRecord(phoneB(), 'judge-b'), { graceUntil: deleteField() }));
-    await assertFails(getDoc(judgeRecord(phoneA(), 'judge-a')));
+    await assertSucceeds(updateDoc(roundRecord(staffDb()), { 'graceUntil.judge-b': until }));
+    await assertSucceeds(updateDoc(roundRecord(staffDb()), { 'graceUntil.judge-a': deleteField() }));
+    // A judge's phone: not for herself, not for another judge, no removing.
+    await assertFails(updateDoc(roundRecord(phoneB()), { 'graceUntil.judge-b': until }));
+    await assertFails(updateDoc(roundRecord(phoneA()), { 'graceUntil.judge-b': until }));
+    await assertFails(updateDoc(roundRecord(phoneA()), { 'graceUntil.judge-a': deleteField() }));
     // Floor support.
-    await assertFails(setDoc(judgeRecord(viewerDb(), 'judge-b'), { graceUntil: until }, { merge: true }));
+    await assertFails(updateDoc(roundRecord(viewerDb()), { 'graceUntil.judge-b': until }));
   });
 
-  it('a grace time must be a time, and a judge record holds only its PIN, name and grace', async () => {
-    await assertFails(setDoc(judgeRecord(staffDb(), 'judge-b'), { graceUntil: '2027-01-07T05:59:00Z' }, { merge: true }));
+  it("a judge's phone can read its close time and grace (for the countdown), but never a PIN", async () => {
+    const snap = await assertSucceeds(getDoc(roundRecord(phoneA())));
+    expect(snap.data()?.graceUntil?.['judge-a']).toBeInstanceOf(Timestamp);
+    await assertFails(getDoc(judgeRecord(phoneA(), 'judge-a')));
+  });
+
+  it('a grace entry that is not a time never lets a judge save', async () => {
+    await assertSucceeds(updateDoc(roundRecord(staffDb()), { 'graceUntil.judge-b': '2027-01-07T05:59:00Z' }));
+    await assertFails(save(phoneB(), judgeB()));
+  });
+
+  it('a judge record holds only its PIN and name; grace is not kept there', async () => {
+    await assertFails(setDoc(judgeRecord(staffDb(), 'judge-b'), { graceUntil: Timestamp.fromMillis(Date.now() + HOUR_MS) }, { merge: true }));
     await assertFails(setDoc(judgeRecord(staffDb(), 'judge-b'), { score: 10 }, { merge: true }));
     await assertSucceeds(setDoc(judgeRecord(staffDb(), 'judge-b'), { pin: '1234', name: 'Judge B', updatedAt: new Date() }));
   });

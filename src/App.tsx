@@ -341,6 +341,8 @@ export const App: React.FC = () => {
           onScoreSubmitted={() => setRefreshTrigger((prev) => prev + 1)}
           onSignOut={signOutPinJudge}
           pinRound
+          deadline={cloud.pinDeadline}
+          clockOffsetMs={cloud.clockOffsetMs ?? 0}
           registerFlush={(flush) => {
             pinFlushRef.current = flush;
           }}

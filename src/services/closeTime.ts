@@ -52,18 +52,33 @@ export const utcToCentral = (iso: string): { date: string; time: string } => {
   return { date: `${c.y}-${two(c.m)}-${two(c.d)}`, time: `${two(c.h)}:${two(c.mi)}` };
 };
 
-// '2027-01-05T23:00:00.000Z' -> 'Tue, Jan 5, 2027, 5:00 PM CT'.
-export const formatCentral = (iso: string): string =>
-  `${new Intl.DateTimeFormat('en-US', {
-    timeZone: CENTRAL,
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  }).format(new Date(iso))} CT`;
+// Central time as text, labelled CT. Styles, for 2027-01-05T23:00:00Z:
+// - 'short' (default): 'Tue, Jan 5, 2027, 5:00 PM CT' (the admin page)
+// - 'long': 'Tuesday, January 5 at 5:00 PM CT' (the judge's note)
+// - 'short-no-year': 'Tue, Jan 5, 5:00 PM CT' (the judge's extra time)
+// - 'time': '5:00 PM CT'
+export type CentralStyle = 'short' | 'long' | 'short-no-year' | 'time';
+
+const central = (iso: string, options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat('en-US', { timeZone: CENTRAL, ...options })
+    .format(new Date(iso))
+    // Newer browsers put a narrow space before AM/PM; keep it a plain space.
+    .replace(/\u202f/g, ' ');
+
+const TIME: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', hour12: true };
+
+export const formatCentral = (iso: string, style: CentralStyle = 'short'): string => {
+  switch (style) {
+    case 'long':
+      return `${central(iso, { weekday: 'long', month: 'long', day: 'numeric' })} at ${central(iso, TIME)} CT`;
+    case 'short-no-year':
+      return `${central(iso, { weekday: 'short', month: 'short', day: 'numeric', ...TIME })} CT`;
+    case 'time':
+      return `${central(iso, TIME)} CT`;
+    default:
+      return `${central(iso, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', ...TIME })} CT`;
+  }
+};
 
 // The grace period ends the day after the close time, at 11:59 PM Central
 // (docs/eh-round1-data-design.md, "Key dates"): Jan 5, 5:00 PM CT gives

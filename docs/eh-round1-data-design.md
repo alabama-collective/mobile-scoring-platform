@@ -79,7 +79,7 @@ Phones keep the automatic anonymous sign-in the app uses today. Entering a PIN c
 - **Judge not on the Round 1 list:** refused unless `rounds/{roundId}/judges/{judgeId}` exists.
 - **Round must be live.**
 - **Deadline:** refused after the round's `closeAt` (Jan 5, 5:00 PM CT), checked against the database's own clock.
-- **Grace period:** the yellow staff button sets `graceUntil` (Jan 6, 11:59 PM) on each judge who has not finished. A judge with `graceUntil` can still save until that time; everyone else stays closed.
+- **Grace period:** the yellow staff button sets `graceUntil` (Jan 6, 11:59 PM) for each judge who has not finished, stored on the round's own record (`rounds/{roundId}.graceUntil.{judgeId}`, beside `closeAt`) so the judge's phone can read it for the countdown. A judge with `graceUntil` can still save until that time; everyone else stays closed.
 
 ## Counts
 

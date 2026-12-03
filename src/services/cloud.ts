@@ -46,6 +46,7 @@ import {
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { clockOffset } from './countdown';
 import { cloudSettings, isCloudConfigured, COMPETITION_DOC_ID, STAFF_EMAIL } from '../config/firebase';
 import { storageService } from './storageService';
 import { INITIAL_COMPETITION } from '../data/seedData';
@@ -86,6 +87,12 @@ export interface CloudState {
   roundPins: Record<string, string>;
   // Grace period: judge id -> graceUntil (UTC), from the same judge records.
   roundGrace: Record<string, string>;
+  // Tab 5, a judge's phone in a PIN round: its round's close time and this
+  // judge's own grace time (UTC), read from the round's record.
+  pinDeadline: { closeAt: string | null; graceUntil: string | null } | null;
+  // How far the database's clock is ahead of this phone's (ms), so the
+  // countdown follows the database, not the phone's clock alone.
+  clockOffsetMs: number;
   // Staff page only: each judge's PIN try count (judge id -> count). Only the
   // count, never the stored guess, which could be a judge's real PIN.
   pinTries: Record<string, number>;
@@ -107,6 +114,15 @@ export interface JudgeSession {
 
 export type { PinSignInResult } from './judgePins';
 
+function readClockOffset(): number {
+  try {
+    const n = Number(localStorage.getItem('tac-clock-offset-ms'));
+    return Number.isFinite(n) ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
 let state: CloudState = {
   enabled: false,
   signedIn: false,
@@ -118,6 +134,8 @@ let state: CloudState = {
   pinRounds: {},
   roundPins: {},
   roundGrace: {},
+  pinDeadline: null,
+  clockOffsetMs: readClockOffset(),
   pinTries: {},
   pinScoresReady: false,
   rubricLimits: {},
@@ -156,6 +174,30 @@ const statusCol = (roundId: string) => collection(db!, 'competitions', COMPETITI
 const roundJudgesCol = (roundId: string) => collection(db!, 'rounds', roundId, 'judges');
 const pinAttemptRef = (judgeId: string) => doc(db!, 'pinAttempts', judgeId);
 const judgeSessionRef = (uid: string) => doc(db!, 'judgeSessions', uid);
+
+// ---- Tab 5: the database's clock -----------------------------------------
+// The offset is a property of this phone's clock, so it is kept between
+// visits. It is measured when the database stamps something this phone just
+// wrote: the sign-in session (startedAt) and each accepted score (savedAt).
+const CLOCK_OFFSET_KEY = 'tac-clock-offset-ms';
+const MAX_OFFSET_MS = 7 * 24 * 60 * 60 * 1000;
+const noteClock = (serverMs: number, phoneMs: number) => {
+  const offset = clockOffset(serverMs, phoneMs);
+  if (!Number.isFinite(offset) || Math.abs(offset) > MAX_OFFSET_MS) return;
+  try {
+    localStorage.setItem(CLOCK_OFFSET_KEY, String(Math.round(offset)));
+  } catch {
+    // Private mode: keep it for this visit only.
+  }
+  setState({ clockOffsetMs: offset });
+};
+// When this phone's sign-in was accepted, to measure against startedAt.
+let signInAcceptedAt: number | null = null;
+// Scores this phone has written that the database has not confirmed yet.
+const pendingScoreIds = new Set<string>();
+// The judge's round record (close time and grace).
+let stopDeadline: (() => void) | null = null;
+let deadlineRoundKey: string | null = null;
 // A status record says a judge has scored a team, never the score.
 const statusRecord = (fields: StatusRecordFields) => ({ ...fields, savedAt: serverTimestamp() });
 const isGoogle = (u: User) => u.providerData.some((p) => p.providerId === 'google.com');
@@ -475,6 +517,16 @@ const refreshJudgeScores = (session: JudgeSession | null | undefined = state.jud
         // To tell the phone's offline copy from the database's own answer.
         { includeMetadataChanges: true },
         (snap) => {
+          // A score this phone wrote, now confirmed: the database's savedAt
+          // measures the phone's clock.
+          const phoneNow = Date.now();
+          for (const d of snap.docs) {
+            if (d.metadata.hasPendingWrites) pendingScoreIds.add(d.id);
+            else if (pendingScoreIds.delete(d.id)) {
+              const saved = d.data().savedAt as Timestamp | undefined;
+              if (saved?.toMillis) noteClock(saved.toMillis(), phoneNow);
+            }
+          }
           scoresByQuery[k] = snap.docs.map((d) => withoutSavedAt(d.data()));
           // The scores go into the local copy first, so the screen finds them
           // when it opens.
@@ -489,10 +541,39 @@ const refreshJudgeScores = (session: JudgeSession | null | undefined = state.jud
   });
 };
 
+// A signed-in PIN judge's phone reads its round's record: the close time and
+// its own grace time, for the countdown.
+const watchDeadline = (session: JudgeSession | null | undefined) => {
+  const key = session ? `${session.roundId}/${session.judgeId}` : null;
+  if (key === deadlineRoundKey) return;
+  stopDeadline?.();
+  stopDeadline = null;
+  deadlineRoundKey = key;
+  if (!db || !session) {
+    setState({ pinDeadline: null });
+    return;
+  }
+  stopDeadline = onSnapshot(
+    doc(db, 'rounds', session.roundId),
+    (snap) => {
+      const d = snap.data() ?? {};
+      const iso = (t: unknown) => ((t as Timestamp | undefined)?.toDate ? (t as Timestamp).toDate().toISOString() : null);
+      setState({
+        pinDeadline: {
+          closeAt: iso(d.closeAt),
+          graceUntil: iso((d.graceUntil as Record<string, unknown> | undefined)?.[session.judgeId]),
+        },
+      });
+    },
+    () => setState({ pinDeadline: null })
+  );
+};
+
 const listen = (u: User) => {
   unsubs.forEach((f) => f());
   unsubs = [];
   stopJudgeScores();
+  watchDeadline(null);
   judgeUid = null;
   stopStatus();
   const staff = u.email === STAFF_EMAIL;
@@ -553,13 +634,22 @@ const listen = (u: User) => {
         (snap) => {
           const d = snap.data();
           const session = snap.exists() && d ? { judgeId: String(d.judgeId), roundId: String(d.roundId) } : null;
+          // The database stamped this session as this phone's sign-in was
+          // accepted: measure the phone's clock against it.
+          const started = d?.startedAt as Timestamp | undefined;
+          if (signInAcceptedAt !== null && started?.toMillis && !snap.metadata.hasPendingWrites) {
+            noteClock(started.toMillis(), signInAcceptedAt);
+            signInAcceptedAt = null;
+          }
           // Start reading this judge's scores before the session is announced
           // (which opens the scoring screen).
           refreshJudgeScores(session);
+          watchDeadline(session);
           setState({ judgeSession: session });
         },
         () => {
           refreshJudgeScores(null);
+          watchDeadline(null);
           setState({ judgeSession: null });
         }
       )
@@ -655,6 +745,7 @@ export const startCloud = (): void => {
         pinRounds: {},
         roundPins: {},
         roundGrace: {},
+        pinDeadline: null,
         pinTries: {},
         judgeSession: undefined,
         pinScoresReady: false,
@@ -766,18 +857,12 @@ export const watchRoundPins = (roundId: string): (() => void) => {
         roundPins: Object.fromEntries(
           snap.docs.map((d) => [d.id, String(d.data().pin ?? '')])
         ),
-        roundGrace: Object.fromEntries(
-          snap.docs.flatMap((d) => {
-            const at = d.data().graceUntil as Timestamp | undefined;
-            return at?.toDate ? [[d.id, at.toDate().toISOString()]] : [];
-          })
-        ),
       }),
     (e) => setState({ error: plainMessage(e) })
   );
   return () => {
     stop();
-    setState({ roundPins: {}, roundGrace: {} });
+    setState({ roundPins: {} });
   };
 };
 
@@ -817,8 +902,7 @@ export const unlockJudgePin = async (judgeId: string): Promise<boolean> => {
 export const saveJudgePin = async (roundId: string, judgeId: string, name: string, pin: string): Promise<boolean> => {
   if (!db || !state.isStaff || !isValidPin(pin)) return false;
   try {
-    // Merge, so a judge's grace period stays when staff change their PIN.
-    await setDoc(doc(roundJudgesCol(roundId), judgeId), { pin: String(pin), name, updatedAt: serverTimestamp() }, { merge: true });
+    await setDoc(doc(roundJudgesCol(roundId), judgeId), { pin: String(pin), name, updatedAt: serverTimestamp() });
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });
@@ -828,15 +912,16 @@ export const saveJudgePin = async (roundId: string, judgeId: string, name: strin
 
 // ---- Grace period ------------------------------------------------------------
 
-// Staff: give these judges until untilIso, in one batch. Update (not set), so
-// grace never puts a judge on the list who isn't on it.
+// Staff: give these judges until untilIso, in one save on the round's record
+// (graceUntil: judge id -> time), where judges' phones can read it.
 export const startGrace = async (roundId: string, judgeIds: string[], untilIso: string): Promise<boolean> => {
   if (!db || !state.isStaff || judgeIds.length === 0) return false;
   try {
-    const batch = writeBatch(db);
     const until = Timestamp.fromMillis(Date.parse(untilIso));
-    for (const id of judgeIds) batch.update(doc(roundJudgesCol(roundId), id), { graceUntil: until });
-    await batch.commit();
+    await updateDoc(doc(db, 'rounds', roundId), {
+      ...Object.fromEntries(judgeIds.map((id) => [`graceUntil.${id}`, until])),
+      updatedAt: serverTimestamp(),
+    });
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });
@@ -844,13 +929,14 @@ export const startGrace = async (roundId: string, judgeIds: string[], untilIso: 
   }
 };
 
-// Staff: end the grace period early for these judges, in one batch.
+// Staff: end the grace period early for these judges, in one save.
 export const endGrace = async (roundId: string, judgeIds: string[]): Promise<boolean> => {
   if (!db || !state.isStaff || judgeIds.length === 0) return false;
   try {
-    const batch = writeBatch(db);
-    for (const id of judgeIds) batch.update(doc(roundJudgesCol(roundId), id), { graceUntil: deleteField() });
-    await batch.commit();
+    await updateDoc(doc(db, 'rounds', roundId), {
+      ...Object.fromEntries(judgeIds.map((id) => [`graceUntil.${id}`, deleteField()])),
+      updatedAt: serverTimestamp(),
+    });
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });
@@ -894,11 +980,21 @@ export const watchRoundRecord = (roundId: string): (() => void) => {
     doc(db, 'rounds', roundId),
     (snap) => {
       const at = snap.data()?.closeAt as Timestamp | undefined;
-      setState({ roundCloseAt: { ...state.roundCloseAt, [roundId]: at?.toDate ? at.toDate().toISOString() : null } });
+      // The grace period, stored on the same record: judge id -> time.
+      const grace = (snap.data()?.graceUntil ?? {}) as Record<string, Timestamp>;
+      setState({
+        roundCloseAt: { ...state.roundCloseAt, [roundId]: at?.toDate ? at.toDate().toISOString() : null },
+        roundGrace: Object.fromEntries(
+          Object.entries(grace).flatMap(([id, t]) => (t?.toDate ? [[id, t.toDate().toISOString()]] : []))
+        ),
+      });
     },
     (e) => setState({ error: plainMessage(e) })
   );
-  return () => stop();
+  return () => {
+    stop();
+    setState({ roundGrace: {} });
+  };
 };
 
 // Staff: set a round's close time (UTC), stored once on the round's record.
@@ -955,11 +1051,13 @@ export const judgePinSignIn = async (judgeId: string, roundId: string, pin: stri
       runTransaction(db!, async (t) => {
         t.set(pinAttemptRef(judgeId), { count: n, guess: String(pin), uid, at: serverTimestamp() });
       }),
-    openSession: () =>
-      runTransaction(db!, async (t) => {
+    openSession: async () => {
+      await runTransaction(db!, async (t) => {
         t.set(judgeSessionRef(uid), { judgeId, roundId, startedAt: serverTimestamp() });
         t.update(pinAttemptRef(judgeId), { count: 0, guess: '' });
-      }),
+      });
+      signInAcceptedAt = Date.now();
+    },
     onError: (e) => setState({ error: plainMessage(e) }),
   });
 };

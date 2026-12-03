@@ -60,6 +60,8 @@ const baseCloud = (patch: Partial<CloudState> = {}): CloudState => ({
   rubricLimits: {},
   roundCloseAt: {},
   roundGrace: {},
+  pinDeadline: null,
+  clockOffsetMs: 0,
   ...patch,
 });
 

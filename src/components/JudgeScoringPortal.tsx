@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { formatCentral } from '../services/closeTime';
+import { countdownFor, type CountdownTone } from '../services/countdown';
 import { Competition, Round, JudgeScoreSubmission } from '../types';
 import { useCloudState } from '../services/cloud';
 import { isSubmittedScore } from '../services/scoring';
@@ -37,7 +38,46 @@ interface JudgeScoringPortalProps {
   pinRound?: boolean;
   // PIN rounds: gives App a "save now" to call before signing out.
   registerFlush?: (flush: (() => void) | null) => void;
+  // Tab 5, PIN rounds: the round's close time and this judge's grace time
+  // (UTC), and how far the database's clock is ahead of this phone's.
+  deadline?: { closeAt: string | null; graceUntil: string | null } | null;
+  clockOffsetMs?: number;
 }
+
+// The countdown box's colours (docs/eh-round1-data-design.md, "Countdown").
+const TONE_CLASS: Record<CountdownTone, string> = {
+  green: 'bg-green-950 border-green-600 text-green-200',
+  orange: 'bg-orange-950 border-orange-500 text-orange-200',
+  red: 'bg-red-950 border-red-500 text-red-200',
+  yellow: 'bg-yellow-300 border-yellow-500 text-tac-ink-950',
+  closed: 'bg-tac-ink-950 border-tac-ink-600 text-tac-stone-300',
+};
+
+// Days left, by the database's clock. Re-checked every 30 seconds, so it
+// changes at midnight CT and at the close time without a reload.
+const CountdownBox: React.FC<{ closeAt: string; graceUntil: string | null; clockOffsetMs: number }> = ({
+  closeAt,
+  graceUntil,
+  clockOffsetMs,
+}) => {
+  const [phoneNow, setPhoneNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setPhoneNow(Date.now()), 30000);
+    return () => window.clearInterval(t);
+  }, []);
+  const c = countdownFor({ closeAt, graceUntil, nowMs: phoneNow + clockOffsetMs });
+  return (
+    <div
+      role="status"
+      aria-label="Scoring deadline"
+      data-tone={c.tone}
+      className={`rounded-sm border-2 px-4 py-3 text-center ${TONE_CLASS[c.tone]}`}
+    >
+      <p className="font-display text-2xl font-bold">{c.headline}</p>
+      <p className="text-xs mt-1 opacity-90">{c.note}</p>
+    </div>
+  );
+};
 
 // Drafts save this long after the judge stops typing.
 export const AUTOSAVE_DELAY_MS = 2000;
@@ -50,6 +90,8 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   onSignOut,
   pinRound = false,
   registerFlush,
+  deadline = null,
+  clockOffsetMs = 0,
 }) => {
   // Steph's story D: the Round 1 judge list for Round 1, the finale list for the finale.
   const judges = judgesForRound(competition, activeRound);
@@ -392,6 +434,16 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
   return (
     <div className="max-w-xl mx-auto space-y-3.5 pb-20">
+      {/* Tab 5, PIN rounds only: the countdown and "X of N scored". */}
+      {pinRound && deadline?.closeAt && (
+        <CountdownBox closeAt={deadline.closeAt} graceUntil={deadline.graceUntil} clockOffsetMs={clockOffsetMs} />
+      )}
+      {pinRound && (
+        <p aria-label="Teams scored" className="text-center text-sm font-semibold text-tac-stone-200">
+          {myScored.length} of {teams.length} scored
+        </p>
+      )}
+
       {/* Top Bar: Judge Identity Selector & Submissions Pill (MSP-29) */}
       <div className="bg-tac-ink-800 rounded-sm border border-tac-ink-700 p-3 flex flex-wrap items-center justify-between gap-2 shadow-tac-xs">
         {lockedJudgeId === undefined && (

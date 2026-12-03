@@ -48,3 +48,15 @@ describe('Grace period end', () => {
     expect(graceEndFor('2027-01-31T23:00:00.000Z')).toBe('2027-02-02T05:59:00.000Z');
   });
 });
+
+describe('formatCentral styles', () => {
+  it('keeps the default the admin page uses', () => {
+    expect(formatCentral('2027-01-05T23:00:00.000Z')).toBe('Tue, Jan 5, 2027, 5:00 PM CT');
+  });
+
+  it("gives the judge's note, extra time and last-day time", () => {
+    expect(formatCentral('2027-01-05T23:00:00.000Z', 'long')).toBe('Tuesday, January 5 at 5:00 PM CT');
+    expect(formatCentral('2027-01-07T05:59:00.000Z', 'short-no-year')).toBe('Wed, Jan 6, 11:59 PM CT');
+    expect(formatCentral('2027-01-05T23:00:00.000Z', 'time')).toBe('5:00 PM CT');
+  });
+});

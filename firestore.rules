@@ -182,12 +182,14 @@ service cloud.firestore {
             || !('closeAt' in get(roundPath).data)
             || request.time < get(roundPath).data.closeAt;
         }
-        // Grace period: after the close time, a judge whose list record has
-        // graceUntil (set by staff) may still save until then. The same
-        // record onRoundList checks, so no extra lookup.
+        // Grace period: after the close time, a judge with an entry in the
+        // round record's graceUntil map (set by staff) may still save until
+        // then. The same record beforeClose reads, so no extra lookup. An
+        // entry that is not a time never counts.
         function hasGrace(d) {
-          let judge = get(/databases/$(database)/documents/rounds/$(d.roundId)/judges/$(d.judgeId)).data;
-          return 'graceUntil' in judge && request.time < judge.graceUntil;
+          let roundPath = /databases/$(database)/documents/rounds/$(d.roundId);
+          let until = exists(roundPath) ? get(roundPath).data.get('graceUntil', {}).get(d.judgeId, null) : null;
+          return until is timestamp && request.time < until;
         }
         function pinScoreOk(d) {
           return pointsOk(d) && onRoundList(d) && (beforeClose(d.roundId) || hasGrace(d));
@@ -222,13 +224,15 @@ service cloud.firestore {
       return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
     }
 
-    // EH Round 1: the round's own record holds its close time, stored once.
-    // Every signed-in device may read it (judges' countdown); only staff set it.
+    // EH Round 1: the round's own record holds its close time and the grace
+    // period (graceUntil: judge id -> time), each stored once. Every signed-in
+    // device may read it (the judges' countdown); only staff set it.
     match /rounds/{roundId} {
       allow read: if signedIn();
       allow create, update: if isStaff()
-        && request.resource.data.keys().hasOnly(['closeAt', 'updatedAt'])
-        && request.resource.data.closeAt is timestamp;
+        && request.resource.data.keys().hasOnly(['closeAt', 'updatedAt', 'graceUntil'])
+        && request.resource.data.closeAt is timestamp
+        && request.resource.data.get('graceUntil', {}) is map;
       allow delete: if isStaff();
     }
 
@@ -236,11 +240,10 @@ service cloud.firestore {
     // phone can never read any PIN. The session rule below still reads it.
     match /rounds/{roundId}/judges/{judgeId} {
       allow read, delete: if isStaff();
-      // Staff only: the PIN, the name and, for the grace period, graceUntil
-      // (a time). Removing graceUntil ends grace for that judge.
+      // Staff only: the PIN and the name. (The grace period lives on the
+      // round's record, which judges' phones can read.)
       allow create, update: if isStaff()
-        && request.resource.data.keys().hasOnly(['pin', 'name', 'updatedAt', 'graceUntil'])
-        && (!('graceUntil' in request.resource.data) || request.resource.data.graceUntil is timestamp);
+        && request.resource.data.keys().hasOnly(['pin', 'name', 'updatedAt']);
     }
 
     // Step 1: one counted try per write. The guess and the new count save
