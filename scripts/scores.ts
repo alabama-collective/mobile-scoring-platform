@@ -30,7 +30,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { COMPETITION_DOC_ID, STAFF_EMAIL, firebaseConfig } from '../src/config/firebase';
-import { computeTeamSummaries } from '../src/services/scoring';
+import { computeTeamSummaries, exportScoreRows, SCORE_ROWS_HEADER } from '../src/services/scoring';
 import { teamRegion } from '../src/services/regions';
 import type { Competition, JudgeScoreSubmission } from '../src/types';
 
@@ -128,15 +128,13 @@ const main = async () => {
     // ---- Export (always runs, also before a clear) ----
     mkdirSync(outDir, { recursive: true });
     const base = `${command === 'export' ? '' : `before-${command}_`}${stamp()}`;
-    const teamName = (id: string) => comp.teams.find((t) => t.id === id)?.name ?? id;
 
     const resultsRows: unknown[][] = [[
       'Round', 'Round status', 'Rank', 'Team', 'School', 'Region', 'Booth', 'Scores in', 'Judges',
       'Judges total', 'Give Classic bonus', 'Total (booth total in Round 1)', 'Results confirmed by', 'Confirmed at',
     ]];
-    const scoreRows: unknown[][] = [[
-      'Round', 'Team', 'Judge', 'Criterion', 'Points', 'Max points', 'Judge total', 'Worked well', 'Could improve', 'Submitted at', 'Updated at',
-    ]];
+    // Submitted scores only. Drafts stay in the full backup below.
+    const scoreRows: unknown[][] = [SCORE_ROWS_HEADER, ...exportScoreRows(comp, subs)];
     for (const round of comp.rounds) {
       const roundSubs = subs.filter((s) => s.roundId === round.id);
       for (const s of computeTeamSummaries(comp, round, roundSubs)) {
@@ -145,14 +143,6 @@ const main = async () => {
           s.submissionCount, s.totalSubmissionsRequired, s.judgesTotal, s.regionalBonus, s.finalScore,
           round.finalizedBy ?? '', round.finalizedAt ?? '',
         ]);
-      }
-      for (const sub of roundSubs) {
-        for (const c of round.rubric.criteria) {
-          scoreRows.push([
-            round.name, teamName(sub.teamId), sub.judgeName, c.title, sub.scores[c.id] ?? '', c.maxPoints,
-            sub.rawTotal, sub.feedbackWorkedWell ?? '', sub.feedbackCouldImprove ?? '', sub.submittedAt, sub.updatedAt ?? '',
-          ]);
-        }
       }
     }
     const files = {

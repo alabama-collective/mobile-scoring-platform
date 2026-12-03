@@ -51,6 +51,7 @@ import type { Competition, JudgeScoreSubmission } from '../types';
 import { applyFinaleTimer, setFinaleTimerSender, type FinaleTimer } from './finaleTimer';
 import { normalizeEmail, type StatusMark, type ViewerScope } from './floorStatus';
 import { isValidPin } from './judgePins';
+import { judgeScoreQueries, scoreWrite, statusChanges, type ScoreQuery, type StatusRecordFields } from './judgeScores';
 
 export type SendState = 'sending' | 'sent' | 'failed';
 
@@ -131,13 +132,7 @@ const roundJudgesCol = (roundId: string) => collection(db!, 'rounds', roundId, '
 const pinAttemptRef = (judgeId: string) => doc(db!, 'pinAttempts', judgeId);
 const judgeSessionRef = (uid: string) => doc(db!, 'judgeSessions', uid);
 // A status record says a judge has scored a team, never the score.
-const statusRecord = (sub: JudgeScoreSubmission, uid: string) => ({
-  roundId: sub.roundId,
-  teamId: sub.teamId,
-  judgeId: sub.judgeId,
-  uid,
-  savedAt: serverTimestamp(),
-});
+const statusRecord = (fields: StatusRecordFields) => ({ ...fields, savedAt: serverTimestamp() });
 const isGoogle = (u: User) => u.providerData.some((p) => p.providerId === 'google.com');
 
 const liveRoundsOf = (comp: Competition): Record<string, boolean> =>
@@ -236,16 +231,20 @@ const pushSubmission = (sub: JudgeScoreSubmission) => {
     setState({ sends: { ...state.sends, [sub.id]: 'sending' } });
     return;
   }
-  // Keep the judge's own sign in on the record when staff correct a score.
-  const uid = sub.uid || user.uid;
+  // On staff, the judge's own sign in stays on the record when staff correct
+  // a score. On a judge's phone, this device (EH Round 1: a judge's second
+  // device must save under its own sign in). See scoreWrite.
+  const { score, status } = scoreWrite(sub, { isStaff: state.isStaff, uid: user.uid });
   setState({ sends: { ...state.sends, [sub.id]: 'sending' } });
   // With the offline cache the write is kept on the phone straight away;
-  // the promise settles when the database has accepted or refused it.
-  // The score and its status record are saved together, so the floor support
-  // board never shows a score as in before the database has it.
+  // the promise settles when the database has accepted or refused it, so
+  // 'sent' means the database has it.
+  // A submitted score and its status record are saved together, so the floor
+  // support board never shows a score as in before the database has it. A
+  // draft has no status record: it never counts as in.
   const batch = writeBatch(db);
-  batch.set(doc(submissionsCol(), sub.id), { ...sub, uid, savedAt: serverTimestamp() });
-  batch.set(doc(statusCol(sub.roundId), sub.id), statusRecord(sub, uid));
+  batch.set(doc(submissionsCol(), sub.id), { ...score, savedAt: serverTimestamp() });
+  if (status) batch.set(doc(statusCol(sub.roundId), sub.id), statusRecord(status));
   batch
     .commit()
     .then(() => setState({ sends: { ...state.sends, [sub.id]: 'sent' } }))
@@ -268,9 +267,10 @@ const applyCompetition = () => {
   if (remoteCompetition) storageService.applyRemoteCompetition(withEmails(remoteCompetition));
 };
 
-// Staff laptop: make sure every score has its status record, for example a
-// score saved before the floor support board existed. Reads one small list
-// per round and writes only what is missing.
+// Staff laptop: make sure every submitted score has its status record, for
+// example a score saved before the floor support board existed, and remove the
+// record of a score that went back to draft (a judge's phone cannot). Reads
+// one small list per round and writes only what changed.
 let reconcileTimer: ReturnType<typeof setTimeout> | null = null;
 const reconcileStatus = (subs: JudgeScoreSubmission[]) => {
   if (reconcileTimer) clearTimeout(reconcileTimer);
@@ -279,10 +279,22 @@ const reconcileStatus = (subs: JudgeScoreSubmission[]) => {
     try {
       for (const roundId of [...new Set(subs.map((s) => s.roundId))]) {
         const have = new Set((await getDocs(statusCol(roundId))).docs.map((d) => d.id));
-        const missing = subs.filter((s) => s.roundId === roundId && !have.has(s.id));
-        for (let i = 0; i < missing.length; i += 400) {
+        const { add, remove } = statusChanges(
+          subs.filter((s) => s.roundId === roundId),
+          have
+        );
+        const ops = [
+          ...add.map((s) => (b: ReturnType<typeof writeBatch>) =>
+            b.set(
+              doc(statusCol(roundId), s.id),
+              statusRecord({ roundId: s.roundId, teamId: s.teamId, judgeId: s.judgeId, uid: s.uid || '' })
+            )
+          ),
+          ...remove.map((id) => (b: ReturnType<typeof writeBatch>) => b.delete(doc(statusCol(roundId), id))),
+        ];
+        for (let i = 0; i < ops.length; i += 400) {
           const batch = writeBatch(db);
-          missing.slice(i, i + 400).forEach((s) => batch.set(doc(statusCol(roundId), s.id), statusRecord(s, s.uid || '')));
+          ops.slice(i, i + 400).forEach((op) => op(batch));
           await batch.commit();
         }
       }
@@ -360,9 +372,77 @@ const listenViewer = (u: User) => {
   );
 };
 
+// --- A judge's phone: which scores it reads ---------------------------------
+// EH Round 1 (docs/eh-round1-data-design.md): one listener per live round,
+// always naming the round, as the rules need. In a PIN round the phone reads
+// the signed-in judge's scores, whichever device saved them; in any other
+// round, the scores this phone saved (see judgeScoreQueries). The results are
+// merged into the local copy.
+let judgeUid: string | null = null;
+let scoreQueryUnsubs = new Map<string, Unsubscribe>();
+let scoresByQuery: Record<string, JudgeScoreSubmission[]> = {};
+const queryKey = (q: ScoreQuery) => `${q.roundId}|${q.field}|${q.value}`;
+const withoutSavedAt = (data: Record<string, unknown>) => {
+  const { savedAt: _savedAt, ...rest } = data;
+  return rest as unknown as JudgeScoreSubmission;
+};
+
+const applyJudgeScores = () => {
+  const merged = new Map<string, JudgeScoreSubmission>();
+  Object.values(scoresByQuery)
+    .flat()
+    .forEach((s) => merged.set(s.id, s));
+  storageService.applyRemoteSubmissions([...merged.values()]);
+};
+
+const stopJudgeScores = () => {
+  scoreQueryUnsubs.forEach((f) => f());
+  scoreQueryUnsubs = new Map();
+  scoresByQuery = {};
+};
+
+const refreshJudgeScores = () => {
+  if (!db || !judgeUid) return;
+  const liveRounds = (remoteCompetition?.rounds ?? []).filter((r) => r.status === 'live').map((r) => r.id);
+  const wanted = judgeScoreQueries({
+    liveRounds,
+    pinRounds: state.pinRounds,
+    session: state.judgeSession,
+    uid: judgeUid,
+  });
+  const keys = new Set(wanted.map(queryKey));
+  let dropped = false;
+  scoreQueryUnsubs.forEach((stop, k) => {
+    if (keys.has(k)) return;
+    stop();
+    scoreQueryUnsubs.delete(k);
+    delete scoresByQuery[k];
+    dropped = true;
+  });
+  // A signed-out judge's scores leave this phone's copy straight away.
+  if (dropped) applyJudgeScores();
+  wanted.forEach((q) => {
+    const k = queryKey(q);
+    if (scoreQueryUnsubs.has(k)) return;
+    scoreQueryUnsubs.set(
+      k,
+      onSnapshot(
+        query(submissionsCol(), where('roundId', '==', q.roundId), where(q.field, '==', q.value)),
+        (snap) => {
+          scoresByQuery[k] = snap.docs.map((d) => withoutSavedAt(d.data()));
+          applyJudgeScores();
+        },
+        (e) => setState({ error: plainMessage(e) })
+      )
+    );
+  });
+};
+
 const listen = (u: User) => {
   unsubs.forEach((f) => f());
   unsubs = [];
+  stopJudgeScores();
+  judgeUid = null;
   stopStatus();
   const staff = u.email === STAFF_EMAIL;
   const viewer = isGoogle(u);
@@ -378,6 +458,7 @@ const listen = (u: User) => {
           remoteCompetition = snap.data().competition as Competition;
           applyCompetition();
           setState({ pinRounds: (snap.data().pinRounds as Record<string, boolean>) ?? {} });
+          refreshJudgeScores();
           // Story F: the finale timer. The start time is the database's own
           // clock, so every phone counts down from the same moment.
           const ft = snap.data().finaleTimer;
@@ -418,8 +499,12 @@ const listen = (u: User) => {
             judgeSession:
               snap.exists() && d ? { judgeId: String(d.judgeId), roundId: String(d.roundId) } : null,
           });
+          refreshJudgeScores();
         },
-        () => setState({ judgeSession: null })
+        () => {
+          setState({ judgeSession: null });
+          refreshJudgeScores();
+        }
       )
     );
   } else {
@@ -457,18 +542,21 @@ const listen = (u: User) => {
     );
   }
 
-  // Staff see every score. A judge's phone only asks for that judge's own.
-  const subsQuery = staff ? submissionsCol() : query(submissionsCol(), where('uid', '==', u.uid));
+  // A judge's phone asks only for its own scores, round by round.
+  if (!staff) {
+    judgeUid = u.uid;
+    refreshJudgeScores();
+    return;
+  }
+
+  // Staff see every score.
   unsubs.push(
     onSnapshot(
-      subsQuery,
+      submissionsCol(),
       (snap) => {
-        const remote = snap.docs.map((d) => {
-          const { savedAt: _savedAt, ...rest } = d.data();
-          return rest as JudgeScoreSubmission;
-        });
+        const remote = snap.docs.map((d) => withoutSavedAt(d.data()));
         storageService.applyRemoteSubmissions(remote);
-        if (staff) reconcileStatus(remote);
+        reconcileStatus(remote);
       },
       (e) => setState({ error: plainMessage(e) })
     )
@@ -499,6 +587,8 @@ export const startCloud = (): void => {
       unsubs.forEach((f) => f());
       unsubs = [];
       stopStatus();
+      stopJudgeScores();
+      judgeUid = null;
       setState({
         signedIn: false,
         isStaff: false,
@@ -744,6 +834,9 @@ export const judgePinSignOut = async (): Promise<boolean> => {
   if (!db || !user) return false;
   try {
     await deleteDoc(judgeSessionRef(user.uid));
+    // The judge's PIN-round scores leave this phone's copy, so the next
+    // person on the phone cannot see them.
+    storageService.removeRoundSubmissions(Object.keys(state.pinRounds).filter((id) => state.pinRounds[id]));
     return true;
   } catch (e) {
     setState({ error: plainMessage(e) });

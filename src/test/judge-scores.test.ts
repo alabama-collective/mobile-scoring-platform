@@ -1,0 +1,160 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { judgeScoreQueries, nextScoreState, scoreWrite, statusChanges } from '../services/judgeScores';
+import { computeTeamSummaries, exportScoreRows, isSubmittedScore } from '../services/scoring';
+import { missingScores } from '../services/finalists';
+import { storageService } from '../services/storageService';
+import type { JudgeScoreSubmission } from '../types';
+
+// EH Round 1 (docs/eh-round1-data-design.md, "Scores follow the judge, not the
+// device"): which scores a phone saves and reads, and that only submitted
+// scores count. Practice data only.
+
+const sub = (over: Partial<JudgeScoreSubmission> = {}): JudgeScoreSubmission => {
+  const s: JudgeScoreSubmission = {
+    id: '',
+    judgeId: 'judge-a',
+    judgeName: 'Judge A',
+    teamId: 'team-example-1',
+    roundId: 'round-1',
+    scores: { c1: 8 },
+    rawTotal: 8,
+    submittedAt: '2026-12-18T15:00:00.000Z',
+    uid: 'phone-a',
+    ...over,
+  };
+  s.id = `${s.roundId}__${s.teamId}__${s.judgeId}`;
+  return s;
+};
+
+describe('isSubmittedScore', () => {
+  it('a draft does not count; submitted and older scores with no state do', () => {
+    expect(isSubmittedScore(sub({ state: 'draft' }))).toBe(false);
+    expect(isSubmittedScore(sub({ state: 'submitted' }))).toBe(true);
+    expect(isSubmittedScore(sub())).toBe(true);
+  });
+});
+
+describe('scoreWrite: what one save writes', () => {
+  it('a draft gets no floor-board mark, so the rules do not refuse the save', () => {
+    expect(scoreWrite(sub({ state: 'draft' }), { isStaff: false, uid: 'phone-a' }).status).toBeNull();
+  });
+
+  it('a submitted score gets its floor-board mark, never the score', () => {
+    const { status } = scoreWrite(sub({ state: 'submitted' }), { isStaff: false, uid: 'phone-a' });
+    expect(status).toEqual({ roundId: 'round-1', teamId: 'team-example-1', judgeId: 'judge-a', uid: 'phone-a' });
+  });
+
+  it("a judge's second device saves under its own uid, not the first device's", () => {
+    const { score, status } = scoreWrite(sub({ uid: 'phone-a', state: 'submitted' }), { isStaff: false, uid: 'phone-c' });
+    expect(score.uid).toBe('phone-c');
+    expect(status?.uid).toBe('phone-c');
+  });
+
+  it("staff correcting a score keep the judge's uid", () => {
+    expect(scoreWrite(sub({ uid: 'phone-a' }), { isStaff: true, uid: 'staff-uid' }).score.uid).toBe('phone-a');
+    expect(scoreWrite(sub({ uid: undefined }), { isStaff: true, uid: 'staff-uid' }).score.uid).toBe('staff-uid');
+  });
+});
+
+describe("judgeScoreQueries: which scores a judge's phone reads", () => {
+  const session = { judgeId: 'judge-a', roundId: 'round-1' };
+
+  it('a PIN round with a session reads that judge, from any device', () => {
+    expect(judgeScoreQueries({ liveRounds: ['round-1'], pinRounds: { 'round-1': true }, session, uid: 'phone-c' })).toEqual([
+      { roundId: 'round-1', field: 'judgeId', value: 'judge-a' },
+    ]);
+  });
+
+  it('a PIN round with no session, or a session for another round, reads nothing', () => {
+    expect(judgeScoreQueries({ liveRounds: ['round-1'], pinRounds: { 'round-1': true }, session: null, uid: 'phone-a' })).toEqual([]);
+    expect(
+      judgeScoreQueries({
+        liveRounds: ['round-1'],
+        pinRounds: { 'round-1': true },
+        session: { judgeId: 'judge-a', roundId: 'round-0' },
+        uid: 'phone-a',
+      })
+    ).toEqual([]);
+  });
+
+  it('another round reads the scores this phone saved, as before', () => {
+    expect(judgeScoreQueries({ liveRounds: ['round-2'], pinRounds: {}, session, uid: 'phone-a' })).toEqual([
+      { roundId: 'round-2', field: 'uid', value: 'phone-a' },
+    ]);
+  });
+
+  it('every query names its round, as the rules need', () => {
+    const qs = judgeScoreQueries({ liveRounds: ['round-1', 'round-2'], pinRounds: { 'round-1': true }, session, uid: 'phone-a' });
+    expect(qs).toHaveLength(2);
+    qs.forEach((q) => expect(q.roundId).toBeTruthy());
+  });
+});
+
+describe('statusChanges: keeping the floor board in step (staff laptop)', () => {
+  it('adds marks for submitted scores only, and removes the mark of a score back in draft', () => {
+    const submitted = sub({ teamId: 't1', state: 'submitted' });
+    const old = sub({ teamId: 't2' }); // no state: counts as submitted
+    const draft = sub({ teamId: 't3', state: 'draft' });
+    const backToDraft = sub({ teamId: 't4', state: 'draft' });
+    const { add, remove } = statusChanges([submitted, old, draft, backToDraft], new Set([backToDraft.id]));
+    expect(add.map((s) => s.teamId)).toEqual(['t1', 't2']);
+    expect(remove).toEqual([backToDraft.id]);
+  });
+});
+
+describe('nextScoreState', () => {
+  it('stays a draft until Submit, then stays submitted while every category is filled in', () => {
+    expect(nextScoreState({ submitting: false, wasSubmitted: false, complete: true })).toBe('draft');
+    expect(nextScoreState({ submitting: true, wasSubmitted: false, complete: true })).toBe('submitted');
+    expect(nextScoreState({ submitting: false, wasSubmitted: true, complete: true })).toBe('submitted');
+    expect(nextScoreState({ submitting: false, wasSubmitted: true, complete: false })).toBe('draft');
+  });
+});
+
+describe('Only submitted scores count in totals and the export', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    storageService.resetToDefaults();
+  });
+
+  it('a draft adds nothing to the total, the count or the missing-scores number', () => {
+    const comp = storageService.getCompetition();
+    const round = comp.rounds.find((r) => r.roundType === 'booth')!;
+    // Booth 1: one team, one judge (Morgan Hill).
+    const team = comp.teams.find((t) => t.boothCategory === 'Booth 1')!;
+    const draft = sub({ roundId: round.id, teamId: team.id, judgeId: 'judge-2', rawTotal: 30, state: 'draft' });
+    const before = computeTeamSummaries(comp, round, []);
+    const withDraft = computeTeamSummaries(comp, round, [draft]);
+    const row = withDraft.find((s) => s.team.id === team.id)!;
+    expect(row.judgesTotal).toBe(0);
+    expect(row.submissionCount).toBe(0);
+    expect(missingScores(withDraft)).toBe(missingScores(before));
+
+    const submitted = computeTeamSummaries(comp, round, [{ ...draft, state: 'submitted' }]).find((s) => s.team.id === team.id)!;
+    expect(submitted.judgesTotal).toBe(30);
+    expect(submitted.submissionCount).toBe(1);
+  });
+
+  it('an older score with no state still counts', () => {
+    const comp = storageService.getCompetition();
+    const round = comp.rounds.find((r) => r.roundType === 'booth')!;
+    const team = comp.teams.find((t) => t.boothCategory === 'Booth 1')!;
+    const old = sub({ roundId: round.id, teamId: team.id, judgeId: 'judge-2', rawTotal: 25 });
+    expect(computeTeamSummaries(comp, round, [old]).find((s) => s.team.id === team.id)!.judgesTotal).toBe(25);
+  });
+
+  it('the scores-by-judge export leaves drafts out and keeps older scores', () => {
+    const comp = storageService.getCompetition();
+    const round = comp.rounds.find((r) => r.roundType === 'booth')!;
+    const perScore = round.rubric.criteria.length;
+    const subs = [
+      sub({ roundId: round.id, teamId: 'team-1', judgeName: 'Judge Draft', state: 'draft' }),
+      sub({ roundId: round.id, teamId: 'team-2', judgeName: 'Judge Sent', state: 'submitted' }),
+      sub({ roundId: round.id, teamId: 'team-3', judgeName: 'Judge Old' }),
+    ];
+    const rows = exportScoreRows(comp, subs);
+    expect(rows).toHaveLength(2 * perScore);
+    const judges = new Set(rows.map((r) => r[2]));
+    expect(judges).toEqual(new Set(['Judge Sent', 'Judge Old']));
+  });
+});

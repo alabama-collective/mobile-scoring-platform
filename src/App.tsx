@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Competition, Rubric, RoundStatus, RubricTemplate } from './types';
 import { storageService, DATA_CHANGED_EVENT } from './services/storageService';
 import {
@@ -16,6 +16,7 @@ import {
 } from './services/cloud';
 import { RoundJudgePins } from './components/RoundJudgePins';
 import { round1Judges } from './services/judgePins';
+import { isSubmittedScore } from './services/scoring';
 import { StaffSignIn } from './components/StaffSignIn';
 import { StartScreen } from './components/StartScreen';
 import {
@@ -102,6 +103,9 @@ export const App: React.FC = () => {
   // EH Round 1: the name tapped on the PIN screen. Memory only: a tapped name
   // gives no access until the PIN opens a session.
   const [pinPickId, setPinPickId] = useState<string | null>(null);
+  // EH Round 1: the scoring screen's "save now", so a change still waiting
+  // for the 2-second timer is saved before the session is deleted.
+  const pinFlushRef = useRef<(() => void) | null>(null);
   const [competition, setCompetition] = useState<Competition>(() => storageService.getCompetition());
   const [templates, setTemplates] = useState<RubricTemplate[]>(() => storageService.getTemplates());
   const [activeTab, setActiveTab] = useState<'admin' | 'live' | 'judge' | 'templates'>('admin');
@@ -268,9 +272,10 @@ export const App: React.FC = () => {
     }
   };
 
+  // Only submitted scores count as "in" (a draft never does).
   const allSubmissions = storageService
     .getAllSubmissions()
-    .filter((s) => s.roundId === activeRound?.id);
+    .filter((s) => s.roundId === activeRound?.id && isSubmittedScore(s));
 
   // ---- Floor support status board (Steph, Oct 20) -----------------------------
   // A Google sign in is only ever floor support, so it always lands here.
@@ -299,6 +304,9 @@ export const App: React.FC = () => {
     // "Not you?" and Sign out: delete this phone's session. The name list
     // shows once the session record is gone.
     const signOutPinJudge = () => {
+      // Save first. A phone sends its writes in order, so the score reaches
+      // the database before the session is deleted.
+      pinFlushRef.current?.();
       setPinPickId(null);
       void judgePinSignOut();
     };
@@ -313,6 +321,10 @@ export const App: React.FC = () => {
           lockedJudgeId={sessionJudge.id}
           onScoreSubmitted={() => setRefreshTrigger((prev) => prev + 1)}
           onSignOut={signOutPinJudge}
+          pinRound
+          registerFlush={(flush) => {
+            pinFlushRef.current = flush;
+          }}
         />
       );
     else if (picked)

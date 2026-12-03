@@ -209,6 +209,22 @@ describe('Judge PIN sign-in screen', () => {
     expect(screen.getByText('Hi, Judge A')).toBeInTheDocument();
   });
 
+  it('8d. Sign out saves a score still waiting for the timer before the session is deleted', () => {
+    const order: string[] = [];
+    storageService.setCloudHooks({ onCompetitionSaved: () => {}, onSubmissionSaved: () => order.push('score saved') });
+    judgePinSignOut.mockImplementationOnce(() => {
+      order.push('signed out');
+      return Promise.resolve(true);
+    });
+    cloudState = baseCloud({ judgeSession: { judgeId: 'judge-a', roundId: ROUND } });
+    render(<App />);
+    fireEvent.change(screen.getAllByLabelText(/^Score for /)[0], { target: { value: '7' } });
+    // Signed out well before the 2-second timer.
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    storageService.setCloudHooks(null);
+    expect(order).toEqual(['score saved', 'signed out']);
+  });
+
   it('9. a round that is not a PIN round keeps the tap-your-name sign-in', () => {
     cloudState = baseCloud({ pinRounds: {} });
     render(<App />);

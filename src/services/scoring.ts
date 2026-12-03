@@ -11,6 +11,11 @@ import { teamsInRound } from './finalists';
 // finale gets no bonus.
 export const GIVE_CLASSIC_BONUS = 5;
 
+// EH Round 1 (docs/eh-round1-data-design.md): only submitted scores count, on
+// Live Results, in totals, the export and the floor board. A score with no
+// state is an older score, and counts as submitted, as the rules assume.
+export const isSubmittedScore = (s: JudgeScoreSubmission): boolean => (s.state ?? 'submitted') === 'submitted';
+
 // The results calculation used by Live Results AND by the scores export script
 // (scripts/scores.ts), so the exported totals always match the screen exactly.
 //
@@ -26,7 +31,7 @@ export const computeTeamSummaries = (
   const summaries: TeamScoreSummary[] = teamsInRound(comp, round).map((team) => {
     // MSP-48: in Round 1 only the judges at the team's booth score it.
     const totalRequired = judgesForTeam(comp, round, team).length;
-    const teamSubs = allSubs.filter((s) => s.teamId === team.id);
+    const teamSubs = allSubs.filter((s) => s.teamId === team.id && isSubmittedScore(s));
     const subCount = teamSubs.length;
     const allDone = subCount >= totalRequired && totalRequired > 0;
 
@@ -82,4 +87,25 @@ export const computeTeamSummaries = (
   }
 
   return summaries;
+};
+
+// The export's scores-by-judge rows (scripts/scores.ts): one row per judge,
+// team and category, submitted scores only. Drafts stay in the full backup.
+export const SCORE_ROWS_HEADER = [
+  'Round', 'Team', 'Judge', 'Criterion', 'Points', 'Max points', 'Judge total', 'Worked well', 'Could improve', 'Submitted at', 'Updated at',
+];
+export const exportScoreRows = (comp: Competition, subs: JudgeScoreSubmission[]): unknown[][] => {
+  const teamName = (id: string) => comp.teams.find((t) => t.id === id)?.name ?? id;
+  const rows: unknown[][] = [];
+  for (const round of comp.rounds) {
+    for (const sub of subs.filter((s) => s.roundId === round.id && isSubmittedScore(s))) {
+      for (const c of round.rubric.criteria) {
+        rows.push([
+          round.name, teamName(sub.teamId), sub.judgeName, c.title, sub.scores[c.id] ?? '', c.maxPoints,
+          sub.rawTotal, sub.feedbackWorkedWell ?? '', sub.feedbackCouldImprove ?? '', sub.submittedAt, sub.updatedAt ?? '',
+        ]);
+      }
+    }
+  }
+  return rows;
 };

@@ -60,7 +60,12 @@ export interface JudgeScoreSubmission {
   submittedAt: string;
   updatedAt?: string;
   uid?: string;                 // MSP-45: the sign in that saved it, so a judge can only change their own
+  // EH Round 1, PIN rounds only (docs/eh-round1-data-design.md): a draft saves
+  // by itself and never counts. No state means submitted (every older score).
+  state?: ScoreState;
 }
+
+export type ScoreState = 'draft' | 'submitted';
 
 export interface TeamScoreSummary {
   team: Team;

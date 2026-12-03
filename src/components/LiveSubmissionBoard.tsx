@@ -3,6 +3,7 @@ import { Competition, Round, TeamScoreSummary } from '../types';
 import { storageService } from '../services/storageService';
 import { judgesForRound, judgesForTeam, isJudgeExpected, boothDetails, boothLabel } from '../services/booths';
 import { teamRegion } from '../services/regions';
+import { isSubmittedScore } from '../services/scoring';
 import { FinaleTimerPanel } from './FinaleTimer';
 import { boothStandings, finalistsByBooth, missingScores, teamsInRound } from '../services/finalists';
 import {
@@ -41,7 +42,10 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
   // MSP-48: Round 1 judges for Round 1, the finale judge list for the finale.
   const judges = judgesForRound(competition, activeRound);
   const summaries = storageService.getTeamScoreSummaries(activeRound.id);
-  const allSubmissions = storageService.getAllSubmissions().filter((s) => s.roundId === activeRound.id);
+  // Only submitted scores count. A draft (PIN rounds) is not in yet.
+  const allSubmissions = storageService
+    .getAllSubmissions()
+    .filter((s) => s.roundId === activeRound.id && isSubmittedScore(s));
 
   // Keep only the team id, so an open audit shows new scores as they arrive.
   const [auditTeamId, setAuditTeamId] = useState<string | null>(null);

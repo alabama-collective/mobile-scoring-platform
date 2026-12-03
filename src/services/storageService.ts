@@ -55,6 +55,17 @@ class StorageService {
     this.notifyChanged();
   }
 
+  // EH Round 1: when a judge signs out, their PIN-round scores leave this
+  // phone's copy, so the next person on the phone cannot see them.
+  removeRoundSubmissions(roundIds: string[]): void {
+    if (!roundIds.length) return;
+    this.writeLocal(
+      STORAGE_KEYS.SUBMISSIONS,
+      this.getAllSubmissions().filter((s) => !roundIds.includes(s.roundId))
+    );
+    this.notifyChanged();
+  }
+
   private notifyChanged(): void {
     if (this.isBrowser) window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
   }
@@ -367,6 +378,8 @@ class StorageService {
         feedbackWorkedWell: payload.feedbackWorkedWell,
         feedbackCouldImprove: payload.feedbackCouldImprove,
         updatedAt: now,
+        // PIN rounds only: draft or submitted. Other rounds never set it.
+        ...(payload.state ? { state: payload.state } : {}),
       };
       subs[existingIndex] = updated;
       this.saveSubmissions(subs);
