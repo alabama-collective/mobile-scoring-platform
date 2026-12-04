@@ -14,7 +14,6 @@
 // Step-by-step instructions: docs/SCORES_EXPORT_AND_CLEAR.md
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
@@ -34,6 +33,7 @@ import { computeTeamSummaries, exportScoreRows, resultsHeader, savedAtById, SCOR
 import { boothsHidden } from '../src/services/booths';
 import { teamRegion } from '../src/services/regions';
 import type { Competition, JudgeScoreSubmission } from '../src/types';
+import { createPrompt } from './passcodePrompt';
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -50,25 +50,9 @@ const fail = (message: string): never => {
 
 // ---- Ask questions in the terminal ----------------------------------------
 
-// One reader for the whole run, so answers arrive in order whether they are
-// typed or piped in.
-const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
-const pending: string[] = [];
-const waiting: ((line: string) => void)[] = [];
-rl.on('line', (line) => (waiting.length ? waiting.shift()!(line) : pending.push(line)));
-let hideTyping = false;
-(rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = (s: string) => {
-  if (!hideTyping) process.stdout.write(s); // show nothing while the passcode is typed
-};
-
-const ask = async (question: string, hidden = false): Promise<string> => {
-  process.stdout.write(question);
-  hideTyping = hidden;
-  const line = pending.length ? pending.shift()! : await new Promise<string>((done) => waiting.push(done));
-  hideTyping = false;
-  if (hidden) process.stdout.write('\n');
-  return line.trim();
-};
+// One reader for the whole run (scripts/passcodePrompt.ts): the passcode is
+// hidden, and a typo corrected with Backspace gives the right passcode.
+const { ask } = createPrompt({ input: process.stdin, output: process.stdout });
 
 // ---- Files -----------------------------------------------------------------
 
@@ -114,8 +98,12 @@ const main = async () => {
   const passcode = await ask('Staff passcode: ', true);
   try {
     await signInWithEmailAndPassword(auth, STAFF_EMAIL, passcode);
-  } catch {
-    fail('that passcode is not right, or there is no internet connection.');
+  } catch (e) {
+    // Firebase's short error code only (for example auth/too-many-requests),
+    // never the passcode or the full error.
+    const raw = (e as { code?: unknown })?.code;
+    const code = typeof raw === 'string' && /^[a-z0-9/-]+$/i.test(raw) ? raw : 'unknown';
+    fail(`that passcode is not right, or there is no internet connection. (Firebase error code: ${code})`);
   }
 
   try {

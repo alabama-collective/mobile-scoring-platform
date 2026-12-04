@@ -25,7 +25,6 @@
 // Step-by-step instructions: docs/SCORES_EXPORT_AND_CLEAR.md
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
@@ -49,6 +48,7 @@ import { EH_ROUND1_RUBRIC, checkVideos, ehCompetitionUpdate, ehUploadWrites, isE
 import { boothList, isFinaleJudge } from '../src/services/booths';
 import type { Competition } from '../src/types';
 import { readXlsx } from './xlsx';
+import { createPrompt } from './passcodePrompt';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
@@ -62,25 +62,9 @@ const fail = (message: string): never => {
   process.exit(1);
 };
 
-// ---- Ask questions in the terminal (same as scripts/scores.ts) -------------
+// ---- Ask questions in the terminal (scripts/passcodePrompt.ts) -------------
 
-const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
-const pending: string[] = [];
-const waiting: ((line: string) => void)[] = [];
-rl.on('line', (line) => (waiting.length ? waiting.shift()!(line) : pending.push(line)));
-let hideTyping = false;
-(rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = (s: string) => {
-  if (!hideTyping) process.stdout.write(s); // show nothing while the passcode is typed
-};
-
-const ask = async (question: string, hidden = false): Promise<string> => {
-  process.stdout.write(question);
-  hideTyping = hidden;
-  const line = pending.length ? pending.shift()! : await new Promise<string>((done) => waiting.push(done));
-  hideTyping = false;
-  if (hidden) process.stdout.write('\n');
-  return line.trim();
-};
+const { ask } = createPrompt({ input: process.stdin, output: process.stdout });
 
 // ---- Main ------------------------------------------------------------------
 
