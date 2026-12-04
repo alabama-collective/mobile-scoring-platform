@@ -18,6 +18,8 @@ interface RoundManagerProps {
   competition?: Competition;
   // EH Round 1 grace period (PIN rounds with a close time only).
   grace?: GraceControls;
+  // EH Round 1 (a PIN round): one group, no booths, so no Booths list.
+  hideBooths?: boolean;
 }
 
 export interface GraceControls {
@@ -84,6 +86,7 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
   onBoothDetails,
   competition,
   grace,
+  hideBooths = false,
 }) => {
   const activeRound = rounds.find((r) => r.id === activeRoundId) || rounds[0];
 
@@ -209,7 +212,7 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
             Competition Rounds
           </h2>
           <p className="text-xs text-tac-stone-400 mt-0.5">
-            Manage stage progression, booths, and live scoring windows.
+            {hideBooths ? 'Manage stage progression and live scoring windows.' : 'Manage stage progression, booths, and live scoring windows.'}
           </p>
         </div>
 
@@ -393,7 +396,7 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
           )}
 
           {/* Booth Categories if Round 1 (Morning Pitch Booths) */}
-          {activeRound.roundType === 'booth' && activeRound.boothCategories && (
+          {activeRound.roundType === 'booth' && activeRound.boothCategories && !hideBooths && (
             <div className="pt-3 border-t border-tac-ink-800">
               <div className="flex items-center space-x-1.5 text-xs text-tac-gold-400 font-semibold mb-2">
                 <Tag className="w-3.5 h-3.5 text-tac-gold-500" />

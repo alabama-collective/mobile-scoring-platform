@@ -90,6 +90,13 @@ export const computeTeamSummaries = (
   return summaries;
 };
 
+// The export's results columns (scripts/scores.ts). With booths hidden (EH
+// Round 1 a PIN round), "Group" and "Total" instead of the booth wording.
+export const resultsHeader = (hideBooths: boolean): string[] => [
+  'Round', 'Round status', 'Rank', 'Team', 'School', 'Region', hideBooths ? 'Group' : 'Booth', 'Scores in', 'Judges',
+  'Judges total', 'Give Classic bonus', hideBooths ? 'Total' : 'Total (booth total in Round 1)', 'Results confirmed by', 'Confirmed at',
+];
+
 // The export's scores-by-judge rows (scripts/scores.ts): one row per judge,
 // team and category, submitted scores only. Drafts stay in the full backup.
 // "Saved at (database, CT)" is the database's own clock (savedAt), shown in

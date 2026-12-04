@@ -6,11 +6,14 @@ import { REGION_NAMES, isInRegion, teamRegion } from '../services/regions';
 interface RegionalBonusPanelProps {
   competition: Competition;
   onSelectWinningRegion: (region: string | undefined) => void;
+  // EH Round 1 (a PIN round): one group, no booths, so no Booth column.
+  hideBooths?: boolean;
 }
 
 export const RegionalBonusPanel: React.FC<RegionalBonusPanelProps> = ({
   competition,
   onSelectWinningRegion,
+  hideBooths = false,
 }) => {
   const { winningRegion, teams, bonusPointsApplied } = competition;
   // MSP-41: the regions come from src/config/regions.ts, never typed by hand.
@@ -33,7 +36,7 @@ export const RegionalBonusPanel: React.FC<RegionalBonusPanelProps> = ({
           </div>
           <p className="text-xs text-tac-stone-400 mt-1">
             Pick the region that won the Give Classic. For every team whose team lead's school is in that region,{' '}
-            <strong>5 points are added once to its Round 1 booth total</strong>, the same with one judge or two, from the start. The
+            <strong>5 points are added once to its Round 1 {hideBooths ? 'total' : 'booth total'}</strong>, the same with one judge or two, from the start. The
             finale has no bonus. Judges never see it.
           </p>
         </div>
@@ -88,7 +91,7 @@ export const RegionalBonusPanel: React.FC<RegionalBonusPanelProps> = ({
               <tr>
                 <th className="py-2.5 px-3">Team Name</th>
                 <th className="py-2.5 px-3">Region</th>
-                <th className="py-2.5 px-3">Booth</th>
+                {!hideBooths && <th className="py-2.5 px-3">Booth</th>}
                 <th className="py-2.5 px-3 text-right">Round 1 Bonus</th>
               </tr>
             </thead>
@@ -114,9 +117,11 @@ export const RegionalBonusPanel: React.FC<RegionalBonusPanelProps> = ({
                         {teamRegion(team) || 'School needed'}
                       </span>
                     </td>
-                    <td className="py-2 px-3 text-tac-stone-400">
-                      {team.boothCategory}
-                    </td>
+                    {!hideBooths && (
+                      <td className="py-2 px-3 text-tac-stone-400">
+                        {team.boothCategory}
+                      </td>
+                    )}
                     <td className="py-2 px-3 text-right">
                       {isWinner ? (
                         <span className="inline-flex items-center space-x-1 text-tac-gold-400 font-bold bg-tac-gold-950 px-2 py-0.5 rounded-xs border border-tac-gold-800">

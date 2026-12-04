@@ -30,7 +30,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { COMPETITION_DOC_ID, STAFF_EMAIL, firebaseConfig } from '../src/config/firebase';
-import { computeTeamSummaries, exportScoreRows, savedAtById, SCORE_ROWS_HEADER } from '../src/services/scoring';
+import { computeTeamSummaries, exportScoreRows, resultsHeader, savedAtById, SCORE_ROWS_HEADER } from '../src/services/scoring';
+import { boothsHidden } from '../src/services/booths';
 import { teamRegion } from '../src/services/regions';
 import type { Competition, JudgeScoreSubmission } from '../src/types';
 
@@ -131,10 +132,8 @@ const main = async () => {
     mkdirSync(outDir, { recursive: true });
     const base = `${command === 'export' ? '' : `before-${command}_`}${stamp()}`;
 
-    const resultsRows: unknown[][] = [[
-      'Round', 'Round status', 'Rank', 'Team', 'School', 'Region', 'Booth', 'Scores in', 'Judges',
-      'Judges total', 'Give Classic bonus', 'Total (booth total in Round 1)', 'Results confirmed by', 'Confirmed at',
-    ]];
+    // EH Round 1 (a PIN round): "Group" and "Total" instead of the booth wording.
+    const resultsRows: unknown[][] = [resultsHeader(boothsHidden(comp, snap.data()!.pinRounds))];
     // Submitted scores only. Drafts stay in the full backup below.
     const scoreRows: unknown[][] = [SCORE_ROWS_HEADER, ...exportScoreRows(comp, subs, savedAt)];
     for (const round of comp.rounds) {

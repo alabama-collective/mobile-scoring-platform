@@ -50,7 +50,7 @@ import { TeamEditor } from './components/TeamEditor';
 import { FinaleTimerPanel } from './components/FinaleTimer';
 import { FloorStatusPage } from './components/FloorStatusBoard';
 import { FloorSupportViewers } from './components/FloorSupportViewers';
-import { renameBooth, isFinaleJudge, setBoothDetails, boothLabel, judgesToSignIn } from './services/booths';
+import { renameBooth, isFinaleJudge, setBoothDetails, boothLabel, boothsHidden, judgesToSignIn } from './services/booths';
 import { RotateCcw, Calendar, MapPin, LogOut } from 'lucide-react';
 
 type Mode = 'start' | 'judge' | 'staff' | 'status';
@@ -321,6 +321,8 @@ export const App: React.FC = () => {
   // until the round opens.
   const pinMode =
     mode === 'judge' && cloud.enabled && !competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live');
+  // EH Round 1 (a PIN round) has no booths: staff screens say nothing about them.
+  const hideBooths = boothsHidden(competition, cloud.pinRounds);
   const isPin = (r: Round) => r.roundType !== 'finale' && !!cloud.pinRounds?.[r.id];
   const pinLiveRound = pinMode
     ? competition.rounds.find((r) => r.status === 'live' && isPin(r)) ??
@@ -549,6 +551,7 @@ export const App: React.FC = () => {
               onRenameBooth={handleRenameBooth}
               onBoothDetails={handleBoothDetails}
               competition={competition}
+              hideBooths={hideBooths}
               grace={
                 // EH Round 1 grace period: PIN rounds with a close time set.
                 cloud.enabled &&
@@ -617,10 +620,11 @@ export const App: React.FC = () => {
               competition={competition}
               onUpdateCompetition={setCompetition}
               onSwitchToJudgeView={() => setActiveTab('judge')}
+              hideBooths={hideBooths}
             />
 
             {/* Team editor (MSP-43) */}
-            <TeamEditor competition={competition} onUpdateCompetition={setCompetition} />
+            <TeamEditor competition={competition} onUpdateCompetition={setCompetition} hideBooths={hideBooths} />
 
             {/* Floor support access (Steph, Oct 20) */}
             <FloorSupportViewers enabled={cloud.enabled} viewers={cloud.viewers} onSave={saveViewer} onRemove={removeViewer} />
@@ -629,6 +633,7 @@ export const App: React.FC = () => {
             <RegionalBonusPanel
               competition={competition}
               onSelectWinningRegion={handleSelectWinningRegion}
+              hideBooths={hideBooths}
             />
           </div>
         )}
@@ -645,6 +650,7 @@ export const App: React.FC = () => {
               onRefreshData={() => setRefreshTrigger((prev) => prev + 1)}
               onFinalizeRound={handleFinalizeRound}
               onSwapFinalist={handleSwapFinalist}
+              hideBooths={hideBooths}
             />
           </div>
         )}

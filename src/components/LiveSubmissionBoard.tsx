@@ -27,6 +27,8 @@ interface LiveSubmissionBoardProps {
     opts: { reason?: string; tieWinners?: Record<string, string> }
   ) => { ok: true } | { ok: false; error: string; booths?: string[] };
   onSwapFinalist?: (booth: string, teamId: string) => boolean;
+  // EH Round 1 (a PIN round): one group, no booths, so no booth columns or words.
+  hideBooths?: boolean;
 }
 
 const PLACE: Record<number, string> = { 1: '1st', 2: '2nd', 3: '3rd' };
@@ -36,9 +38,12 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
   activeRound,
   onFinalizeRound,
   onSwapFinalist,
+  hideBooths = false,
 }) => {
   // Story E: the Give Classic bonus is Round 1 only. In the finale it appears nowhere.
   const isBooth = activeRound.roundType === 'booth';
+  // Booth columns, headings and wording show only in a Round 1 with booths.
+  const showBooths = !(isBooth && hideBooths);
   // MSP-48: Round 1 judges for Round 1, the finale judge list for the finale.
   const judges = judgesForRound(competition, activeRound);
   const summaries = storageService.getTeamScoreSummaries(activeRound.id);
@@ -233,14 +238,14 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
             <thead className="bg-tac-ink-900 text-tac-stone-400 uppercase text-[10px] tracking-wider border-b border-tac-ink-700">
               <tr>
                 <th className="py-3 px-3 min-w-[160px]">Team</th>
-                <th className="py-3 px-2">Booth</th>
+                {showBooths && <th className="py-3 px-2">Booth</th>}
                 {judges.map((judge) => (
                   <th key={judge.id} className="py-3 px-2 text-center min-w-[110px]">
                     <span className="block truncate max-w-[100px] font-semibold text-white">
                       {judge.name}
                     </span>
                     <span className="text-[9px] text-tac-stone-400 font-mono">
-                      {activeRound.roundType === 'finale' ? 'Finale judge' : judge.boothAssigned || 'No booth'}
+                      {activeRound.roundType === 'finale' ? 'Finale judge' : !showBooths ? 'Round 1 judge' : judge.boothAssigned || 'No booth'}
                     </span>
                   </th>
                 ))}
@@ -263,9 +268,11 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                         {teamRegion(team) || 'School needed'}
                       </span>
                     </td>
-                    <td className="py-2.5 px-2 text-tac-stone-300">
-                      {team.boothCategory}
-                    </td>
+                    {showBooths && (
+                      <td className="py-2.5 px-2 text-tac-stone-300">
+                        {team.boothCategory}
+                      </td>
+                    )}
 
                     {/* Judge Submission Status Cells (MSP-05, MSP-19) */}
                     {judges.map((judge) => {
@@ -414,10 +421,10 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
               <tr>
                 <th className="py-2.5 px-3 text-center w-12">Rank</th>
                 <th className="py-2.5 px-3">Team Name</th>
-                <th className="py-2.5 px-2">Booth / Track</th>
+                {showBooths && <th className="py-2.5 px-2">Booth / Track</th>}
                 <th className="py-2.5 px-2 text-center">Judges' total</th>
                 {isBooth && <th className="py-2.5 px-2 text-center">Give Classic bonus</th>}
-                <th className="py-2.5 px-3 text-right">{isBooth ? 'Booth Total' : 'Final Score'}</th>
+                <th className="py-2.5 px-3 text-right">{!showBooths ? 'Total' : isBooth ? 'Booth Total' : 'Final Score'}</th>
                 <th className="py-2.5 px-3 text-center">Audit</th>
               </tr>
             </thead>
@@ -428,6 +435,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                 // Story H: in Round 1 each booth is ranked on its own, under its own heading.
                 const newBooth =
                   activeRound.roundType === 'booth' &&
+                  showBooths &&
                   (idx === 0 || summaries[idx - 1].team.boothCategory !== summary.team.boothCategory);
 
                 return (
@@ -470,7 +478,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                             ? activeRound.boothWinners[summary.team.boothCategory] === summary.team.id
                             : isLeader) && (
                             <span className="bg-tac-gold-900/80 text-tac-gold-300 border border-tac-gold-700 text-[10px] px-1.5 py-0.2 rounded-xs font-semibold">
-                              {isBooth ? 'Booth Winner ($1k)' : '1st Place ($4k)'}
+                              {!showBooths ? 'Top score' : isBooth ? 'Booth Winner ($1k)' : '1st Place ($4k)'}
                             </span>
                           )
                         )}
@@ -479,9 +487,11 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                         Founders: {summary.team.founderNames || 'N/A'} • {teamRegion(summary.team) || 'School needed'}
                       </span>
                     </td>
-                    <td className="py-2.5 px-2 text-tac-stone-300">
-                      {summary.team.boothCategory}
-                    </td>
+                    {showBooths && (
+                      <td className="py-2.5 px-2 text-tac-stone-300">
+                        {summary.team.boothCategory}
+                      </td>
+                    )}
                     <td className="py-2.5 px-2 text-center font-mono font-semibold text-tac-stone-200">
                       {summary.judgesTotal} pts
                       <span className="block text-[10px] text-tac-stone-500 font-normal">

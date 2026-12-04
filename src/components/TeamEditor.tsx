@@ -13,6 +13,9 @@ import { Building2, Plus, Trash2, Pencil, Check, X } from 'lucide-react';
 interface TeamEditorProps {
   competition: Competition;
   onUpdateCompetition: (comp: Competition) => void;
+  // EH Round 1 (a PIN round): one group, no booths. No booth picker, and a
+  // new team joins the one group so every judge scores it.
+  hideBooths?: boolean;
 }
 
 const inputClass =
@@ -68,8 +71,10 @@ const RegionTag: React.FC<{ school?: string }> = ({ school }) => {
   );
 };
 
-export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCompetition }) => {
+export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCompetition, hideBooths = false }) => {
   const booths = boothList(competition);
+  // With booths hidden, every team is in the one group.
+  const group = (picked: string) => (hideBooths ? booths[0] ?? picked : picked);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [edit, setEdit] = useState<Draft>(emptyDraft);
@@ -95,7 +100,7 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
       setMessage(`There is already a team called ${name}.`);
       return;
     }
-    const noBooth = boothMissing(name, draft.boothCategory);
+    const noBooth = boothMissing(name, group(draft.boothCategory));
     if (noBooth) {
       setMessage(noBooth);
       return;
@@ -104,7 +109,7 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
       name,
       founderNames: draft.founderNames.trim() || undefined,
       school: draft.school || undefined,
-      boothCategory: draft.boothCategory,
+      boothCategory: group(draft.boothCategory),
     });
     setDraft(emptyDraft);
     setMessage(`${name} added.`);
@@ -131,7 +136,7 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
       setMessage(`There is already a team called ${name}.`);
       return;
     }
-    const noBooth = boothMissing(name, edit.boothCategory);
+    const noBooth = boothMissing(name, group(edit.boothCategory));
     if (noBooth) {
       setMessage(noBooth);
       return;
@@ -140,7 +145,7 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
       name,
       founderNames: edit.founderNames.trim() || undefined,
       school: edit.school || undefined,
-      boothCategory: edit.boothCategory,
+      boothCategory: group(edit.boothCategory),
     });
     setEditingId(null);
     setMessage(`${name} saved.`);
@@ -175,7 +180,10 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
           </h2>
         </div>
         <p className="text-xs text-tac-stone-400 mt-1">
-          Add a team, fix a name, move a team to another booth, or remove a no-show. The region comes from the team lead's school.
+          {hideBooths
+            ? 'Add a team, fix a name, or remove a no-show. Every judge scores every team.'
+            : 'Add a team, fix a name, move a team to another booth, or remove a no-show.'}{' '}
+          The region comes from the team lead's school.
           {needSchool > 0 && (
             <span className="text-amber-400 font-semibold">
               {' '}
@@ -205,7 +213,9 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
           className={inputClass}
         />
         <SchoolSelect value={draft.school} onChange={(v) => setDraft({ ...draft, school: v })} label="Team lead's school" />
-        <BoothSelect value={draft.boothCategory} booths={booths} onChange={(v) => setDraft({ ...draft, boothCategory: v })} label="Team booth" />
+        {!hideBooths && (
+          <BoothSelect value={draft.boothCategory} booths={booths} onChange={(v) => setDraft({ ...draft, boothCategory: v })} label="Team booth" />
+        )}
         <button
           type="submit"
           className="px-3 py-1.5 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-bold text-xs rounded-xs flex items-center justify-center space-x-1"
@@ -244,7 +254,9 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
                 className={inputClass}
               />
               <SchoolSelect value={edit.school} onChange={(v) => setEdit({ ...edit, school: v })} label={`School for ${team.name}`} />
-              <BoothSelect value={edit.boothCategory} booths={booths} onChange={(v) => setEdit({ ...edit, boothCategory: v })} label={`Booth for ${team.name}`} />
+              {!hideBooths && (
+                <BoothSelect value={edit.boothCategory} booths={booths} onChange={(v) => setEdit({ ...edit, boothCategory: v })} label={`Booth for ${team.name}`} />
+              )}
               <div className="flex gap-1">
                 <button
                   type="submit"
@@ -277,14 +289,16 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
                 <RegionTag school={team.school} />
               </div>
               <div className="flex items-center gap-1.5">
-                <div className="w-44">
-                  <BoothSelect
-                    value={team.boothCategory || NO_BOOTH}
-                    booths={booths}
-                    onChange={(v) => moveBooth(team, v)}
-                    label={`Move ${team.name} to booth`}
-                  />
-                </div>
+                {!hideBooths && (
+                  <div className="w-44">
+                    <BoothSelect
+                      value={team.boothCategory || NO_BOOTH}
+                      booths={booths}
+                      onChange={(v) => moveBooth(team, v)}
+                      label={`Move ${team.name} to booth`}
+                    />
+                  </div>
+                )}
                 <button
                   onClick={() => startEdit(team)}
                   className="text-tac-stone-500 hover:text-tac-gold-400 p-1"
