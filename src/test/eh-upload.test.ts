@@ -5,6 +5,7 @@ import { buildXlsx, type FixtureSheet } from '../../scripts/xlsxWrite';
 import { CHALLENGES, PRACTICE_SHEET_PATH, SAMPLE_VIDEO, TEAMS_HEADER, ehPracticeTabs } from '../../scripts/ehPracticeSheet';
 import {
   EH_GROUP,
+  EH_TITLE,
   MAX_TEAM_BYTES,
   checkVideos,
   ehUploadWrites,
@@ -148,6 +149,28 @@ describe('What the upload saves', () => {
     ]);
     expect(Object.values(w.emails)).toEqual(['judge.a@example.com', 'judge.b@example.com']);
     expect(w.round1Sections).toEqual(plan.sections);
+  });
+});
+
+describe("The upload sets the hackathon's names", () => {
+  const plan = planEhUpload(practiceFile(), 1);
+  // A competition still carrying last event's names.
+  const before = {
+    ...INITIAL_COMPETITION,
+    name: 'Some Other Pitch Competition',
+    rounds: INITIAL_COMPETITION.rounds.map((r) => ({ ...r, name: `${r.name} (old)` })),
+  };
+  const w = ehUploadWrites(before, plan);
+
+  it('the competition is "Entrepreneurship Hackathon 2026-2027", whatever it was called before', () => {
+    expect(EH_TITLE).toBe('Entrepreneurship Hackathon 2026-2027');
+    expect(w.competition.name).toBe('Entrepreneurship Hackathon 2026-2027');
+  });
+
+  it('Round 1 is called "Round 1"; the finale keeps its name', () => {
+    expect(w.competition.rounds.find((r) => r.id === w.round1Id)!.name).toBe('Round 1');
+    const finale = (c: typeof before) => c.rounds.find((r) => r.roundType === 'finale')!.name;
+    expect(finale(w.competition)).toBe(finale(before));
   });
 });
 

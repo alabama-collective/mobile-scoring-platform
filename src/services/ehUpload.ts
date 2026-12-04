@@ -15,6 +15,10 @@ import { columnKey, findTab, key, type Rows } from './bulkUpload';
 import { readYoutubeLink, youtubeId } from './pitchVideo';
 
 export const EH_GROUP = 'Round 1';
+// The upload sets the competition's title and Round 1's name, so no screen
+// keeps the previous event's names (the reset keeps them).
+export const EH_TITLE = 'Entrepreneurship Hackathon 2026-2027';
+export const EH_ROUND1_NAME = 'Round 1';
 export const MAX_TEAM_BYTES = 900 * 1024;
 
 export interface Round1Section {
@@ -326,7 +330,10 @@ export const ehUploadWrites = (comp: Competition, plan: EhUploadPlan): EhUploadW
   return {
     competition: {
       ...comp,
-      rounds: comp.rounds.map((r) => (r.id === round1.id ? { ...r, boothCategories: [EH_GROUP], boothDetails: {} } : r)),
+      name: EH_TITLE,
+      rounds: comp.rounds.map((r) =>
+        r.id === round1.id ? { ...r, name: EH_ROUND1_NAME, boothCategories: [EH_GROUP], boothDetails: {} } : r
+      ),
       teams,
       judges: [...comp.judges.filter((j) => j.roster === 'finale'), ...judges],
     },
