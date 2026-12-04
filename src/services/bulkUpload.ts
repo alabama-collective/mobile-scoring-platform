@@ -26,17 +26,17 @@ export interface UploadPlan {
 export const MAX_JUDGES_PER_BOOTH = 2;
 
 // Spacing, capitals and punctuation do not make two names different.
-const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
-const headerKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+export const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+export const headerKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 // Words in brackets do not count, so "Judge name (as shown in the app)" is
 // "Judge name" (Steph, Oct 27).
-const columnKey = (s: string) => headerKey(s.replace(/\([^)]*\)/g, ''));
+export const columnKey = (s: string) => headerKey(s.replace(/\([^)]*\)/g, ''));
 
 // Some sheets call START "Track 1" (Steph, Oct 27).
 const TRACKS: Record<string, string> = { start: 'START', track1: 'START', track2: 'Track 2' };
 const trackOf = (s: string) => TRACKS[headerKey(s)];
 
-const findTab = (book: Record<string, Rows>, name: string): Rows | undefined =>
+export const findTab = (book: Record<string, Rows>, name: string): Rows | undefined =>
   Object.entries(book).find(([n]) => headerKey(n) === headerKey(name))?.[1];
 
 interface Column {

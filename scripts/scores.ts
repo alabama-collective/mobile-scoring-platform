@@ -14,7 +14,6 @@
 // Step-by-step instructions: docs/SCORES_EXPORT_AND_CLEAR.md
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
@@ -30,9 +29,11 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { COMPETITION_DOC_ID, STAFF_EMAIL, firebaseConfig } from '../src/config/firebase';
-import { computeTeamSummaries } from '../src/services/scoring';
+import { computeTeamSummaries, exportScoreRows, resultsHeader, savedAtById, SCORE_ROWS_HEADER } from '../src/services/scoring';
+import { boothsHidden } from '../src/services/booths';
 import { teamRegion } from '../src/services/regions';
 import type { Competition, JudgeScoreSubmission } from '../src/types';
+import { createPrompt } from './passcodePrompt';
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -49,25 +50,9 @@ const fail = (message: string): never => {
 
 // ---- Ask questions in the terminal ----------------------------------------
 
-// One reader for the whole run, so answers arrive in order whether they are
-// typed or piped in.
-const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
-const pending: string[] = [];
-const waiting: ((line: string) => void)[] = [];
-rl.on('line', (line) => (waiting.length ? waiting.shift()!(line) : pending.push(line)));
-let hideTyping = false;
-(rl as unknown as { _writeToOutput: (s: string) => void })._writeToOutput = (s: string) => {
-  if (!hideTyping) process.stdout.write(s); // show nothing while the passcode is typed
-};
-
-const ask = async (question: string, hidden = false): Promise<string> => {
-  process.stdout.write(question);
-  hideTyping = hidden;
-  const line = pending.length ? pending.shift()! : await new Promise<string>((done) => waiting.push(done));
-  hideTyping = false;
-  if (hidden) process.stdout.write('\n');
-  return line.trim();
-};
+// One reader for the whole run (scripts/passcodePrompt.ts): the passcode is
+// hidden, and a typo corrected with Backspace gives the right passcode.
+const { ask } = createPrompt({ input: process.stdin, output: process.stdout });
 
 // ---- Files -----------------------------------------------------------------
 
@@ -113,8 +98,12 @@ const main = async () => {
   const passcode = await ask('Staff passcode: ', true);
   try {
     await signInWithEmailAndPassword(auth, STAFF_EMAIL, passcode);
-  } catch {
-    fail('that passcode is not right, or there is no internet connection.');
+  } catch (e) {
+    // Firebase's short error code only (for example auth/too-many-requests),
+    // never the passcode or the full error.
+    const raw = (e as { code?: unknown })?.code;
+    const code = typeof raw === 'string' && /^[a-z0-9/-]+$/i.test(raw) ? raw : 'unknown';
+    fail(`that passcode is not right, or there is no internet connection. (Firebase error code: ${code})`);
   }
 
   try {
@@ -124,19 +113,17 @@ const main = async () => {
     const comp = snap.data()!.competition as Competition;
     const subsSnap = await getDocs(collection(db, 'competitions', COMPETITION_DOC_ID, 'submissions'));
     const subs = subsSnap.docs.map((d) => d.data() as JudgeScoreSubmission);
+    // The database's own save time for each score (UTC), for the export.
+    const savedAt = savedAtById(subsSnap.docs.map((d) => ({ id: d.id, savedAt: d.data().savedAt })));
 
     // ---- Export (always runs, also before a clear) ----
     mkdirSync(outDir, { recursive: true });
     const base = `${command === 'export' ? '' : `before-${command}_`}${stamp()}`;
-    const teamName = (id: string) => comp.teams.find((t) => t.id === id)?.name ?? id;
 
-    const resultsRows: unknown[][] = [[
-      'Round', 'Round status', 'Rank', 'Team', 'School', 'Region', 'Booth', 'Scores in', 'Judges',
-      'Judges total', 'Give Classic bonus', 'Total (booth total in Round 1)', 'Results confirmed by', 'Confirmed at',
-    ]];
-    const scoreRows: unknown[][] = [[
-      'Round', 'Team', 'Judge', 'Criterion', 'Points', 'Max points', 'Judge total', 'Worked well', 'Could improve', 'Submitted at', 'Updated at',
-    ]];
+    // EH Round 1 (a PIN round): "Group" and "Total" instead of the booth wording.
+    const resultsRows: unknown[][] = [resultsHeader(boothsHidden(comp, snap.data()!.pinRounds))];
+    // Submitted scores only. Drafts stay in the full backup below.
+    const scoreRows: unknown[][] = [SCORE_ROWS_HEADER, ...exportScoreRows(comp, subs, savedAt)];
     for (const round of comp.rounds) {
       const roundSubs = subs.filter((s) => s.roundId === round.id);
       for (const s of computeTeamSummaries(comp, round, roundSubs)) {
@@ -145,14 +132,6 @@ const main = async () => {
           s.submissionCount, s.totalSubmissionsRequired, s.judgesTotal, s.regionalBonus, s.finalScore,
           round.finalizedBy ?? '', round.finalizedAt ?? '',
         ]);
-      }
-      for (const sub of roundSubs) {
-        for (const c of round.rubric.criteria) {
-          scoreRows.push([
-            round.name, teamName(sub.teamId), sub.judgeName, c.title, sub.scores[c.id] ?? '', c.maxPoints,
-            sub.rawTotal, sub.feedbackWorkedWell ?? '', sub.feedbackCouldImprove ?? '', sub.submittedAt, sub.updatedAt ?? '',
-          ]);
-        }
       }
     }
     const files = {

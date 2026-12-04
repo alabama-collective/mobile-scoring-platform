@@ -1,10 +1,43 @@
-import React, { useState, useEffect } from 'react';
-import { Competition, Rubric, RoundStatus, RubricTemplate } from './types';
+import React, { useState, useEffect, useRef } from 'react';
+import { Competition, Round, Rubric, RoundStatus, RubricTemplate } from './types';
 import { storageService, DATA_CHANGED_EVENT } from './services/storageService';
-import { useCloudState, staffSignOut, saveViewer, removeViewer } from './services/cloud';
+import {
+  useCloudState,
+  staffSignOut,
+  saveViewer,
+  removeViewer,
+  watchRoundPins,
+  saveJudgePin,
+  setPinRound,
+  judgePinSignIn,
+  judgePinSignOut,
+  watchPinTries,
+  unlockJudgePin,
+  writeRubricLimits,
+  watchRoundRecord,
+  setRoundCloseAt,
+  startGrace,
+  endGrace,
+  watchEntries,
+  watchSignedInDevices,
+  signOutJudgeEverywhere,
+} from './services/cloud';
+import { judgesNeedingGrace } from './services/judgeScores';
+import { RoundJudgePins } from './components/RoundJudgePins';
+import { round1Judges, SIGNED_OUT_BY_STAFF } from './services/judgePins';
+import { isSubmittedScore } from './services/scoring';
 import { StaffSignIn } from './components/StaffSignIn';
 import { StartScreen } from './components/StartScreen';
-import { JudgeHeader, JudgingNotStarted, JudgeNamePicker, RoundPicker } from './components/JudgeShell';
+import {
+  JudgeHeader,
+  JudgingNotStarted,
+  JudgeNamePicker,
+  RoundPicker,
+  JudgePinEntry,
+  CheckingSignIn,
+  StaffBrowserNotice,
+  LoadingSavedScores,
+} from './components/JudgeShell';
 import { Header } from './components/Header';
 import { RoundManager } from './components/RoundManager';
 import { RubricBuilder } from './components/RubricBuilder';
@@ -17,7 +50,7 @@ import { TeamEditor } from './components/TeamEditor';
 import { FinaleTimerPanel } from './components/FinaleTimer';
 import { FloorStatusPage } from './components/FloorStatusBoard';
 import { FloorSupportViewers } from './components/FloorSupportViewers';
-import { renameBooth, isFinaleJudge, setBoothDetails, boothLabel, judgesToSignIn } from './services/booths';
+import { renameBooth, isFinaleJudge, setBoothDetails, boothLabel, boothsHidden, judgesToSignIn } from './services/booths';
 import { RotateCcw, Calendar, MapPin, LogOut } from 'lucide-react';
 
 type Mode = 'start' | 'judge' | 'staff' | 'status';
@@ -78,6 +111,12 @@ export const App: React.FC = () => {
     setJudgeRoundIdState(id);
     write(JUDGE_ROUND_KEY, id);
   };
+  // EH Round 1: the name tapped on the PIN screen. Memory only: a tapped name
+  // gives no access until the PIN opens a session.
+  const [pinPickId, setPinPickId] = useState<string | null>(null);
+  // EH Round 1: the scoring screen's "save now", so a change still waiting
+  // for the 2-second timer is saved before the session is deleted.
+  const pinFlushRef = useRef<(() => void) | null>(null);
   const [competition, setCompetition] = useState<Competition>(() => storageService.getCompetition());
   const [templates, setTemplates] = useState<RubricTemplate[]>(() => storageService.getTemplates());
   const [activeTab, setActiveTab] = useState<'admin' | 'live' | 'judge' | 'templates'>('admin');
@@ -113,6 +152,33 @@ export const App: React.FC = () => {
   const activeRound =
     competition.rounds.find((r) => r.id === activeRoundId) || competition.rounds[0];
 
+  // EH Round 1: staff see the selected round's judge PINs on the admin page only.
+  const pinRoundId = activeTab === 'admin' && activeRound && activeRound.roundType !== 'finale' ? activeRound.id : null;
+  useEffect(() => {
+    if (!cloud.isStaff || !pinRoundId) return undefined;
+    const stopPins = watchRoundPins(pinRoundId);
+    const stopTries = watchPinTries();
+    // The round's close time, stored on the round's own record.
+    const stopRound = watchRoundRecord(pinRoundId);
+    // Staff "Sign out everywhere": how many devices each judge is signed in on.
+    const stopDevices = watchSignedInDevices(pinRoundId);
+    return () => {
+      stopPins();
+      stopTries();
+      stopRound();
+      stopDevices();
+    };
+  }, [cloud.isStaff, pinRoundId]);
+
+  // A judge added here goes on the Round 1 roster (their name shows on the
+  // sign-in list) and gets their PIN record under the same judge id.
+  const handleAddPinJudge = async (name: string, pin: string) => {
+    if (!activeRound) return false;
+    const judge = storageService.addJudge({ name });
+    setCompetition(storageService.getCompetition());
+    return saveJudgePin(activeRound.id, judge.id, judge.name, pin);
+  };
+
   const handleUpdateRubric = (newRubric: Rubric) => {
     const updatedRounds = competition.rounds.map((r) =>
       r.id === activeRoundId ? { ...r, rubric: newRubric } : r
@@ -123,6 +189,10 @@ export const App: React.FC = () => {
   const handleUpdateRoundStatus = (roundId: string, status: RoundStatus) => {
     const updatedComp = storageService.setRoundStatus(roundId, status);
     setCompetition({ ...updatedComp });
+    // EH Round 1: opening a round writes its rubric copy straight away, so
+    // judges' first saves are never refused for want of it.
+    const opened = updatedComp.rounds.find((r) => r.id === roundId);
+    if (status === 'live' && opened && cloud.isStaff) void writeRubricLimits(opened);
   };
 
   const handleCloneRound1 = () => {
@@ -223,9 +293,10 @@ export const App: React.FC = () => {
     }
   };
 
+  // Only submitted scores count as "in" (a draft never does).
   const allSubmissions = storageService
     .getAllSubmissions()
-    .filter((s) => s.roundId === activeRound?.id);
+    .filter((s) => s.roundId === activeRound?.id && isSubmittedScore(s));
 
   // ---- Floor support status board (Steph, Oct 20) -----------------------------
   // A Google sign in is only ever floor support, so it always lands here.
@@ -239,6 +310,109 @@ export const App: React.FC = () => {
   }
 
   // ---- MSP-46 / MSP-03: judge flow. Always the live round, never a draft. ----
+  // EH Round 1 (docs/eh-round1-data-design.md): in a round staff marked as a
+  // PIN round, the judge taps their name, then enters their PIN. Who is
+  // signed in comes from this phone's session, never from the remembered name.
+  // Session 3: the PIN screen shows as soon as staff mark a round as a PIN
+  // round, even while it is in Draft, so nobody without a PIN gets in between
+  // loading the teams (Dec 16) and opening the round (Dec 18). A live PIN
+  // round comes first; a Draft one only when no other round is open for
+  // Round 1 judges. A signed-in judge sees "Judging has not started yet"
+  // until the round opens.
+  const pinMode =
+    mode === 'judge' && cloud.enabled && !competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live');
+  // EH Round 1 (a PIN round) has no booths: staff screens say nothing about them.
+  const hideBooths = boothsHidden(competition, cloud.pinRounds);
+  const isPin = (r: Round) => r.roundType !== 'finale' && !!cloud.pinRounds?.[r.id];
+  const pinLiveRound = pinMode
+    ? competition.rounds.find((r) => r.status === 'live' && isPin(r)) ??
+      (competition.rounds.some((r) => r.status === 'live' && r.roundType !== 'finale')
+        ? undefined
+        : competition.rounds.find((r) => r.status === 'draft' && isPin(r)))
+    : undefined;
+  if (pinLiveRound) {
+    const session = cloud.judgeSession;
+    const sessionJudge =
+      session && session.roundId === pinLiveRound.id ? competition.judges.find((j) => j.id === session.judgeId) : undefined;
+    const picked = competition.judges.find((j) => j.id === pinPickId);
+    // "Not you?" and Sign out: delete this phone's session. The name list
+    // shows once the session record is gone.
+    const signOutPinJudge = () => {
+      // Save first. A phone sends its writes in order, so the score reaches
+      // the database before the session is deleted.
+      pinFlushRef.current?.();
+      setPinPickId(null);
+      void judgePinSignOut();
+    };
+    let body: React.ReactNode;
+    // Staff share this browser's sign-in with every tab: no PIN can work here.
+    if (cloud.isStaff) body = <StaffBrowserNotice />;
+    else if (session === undefined) body = <CheckingSignIn />;
+    // Signed in before the round opens: as today, judging has not started.
+    // It changes by itself when staff open the round.
+    else if (sessionJudge && pinLiveRound.status !== 'live') body = <JudgingNotStarted competition={competition} />;
+    // Signed in, but the judge's saved scores have not arrived yet.
+    else if (sessionJudge && !cloud.pinScoresReady) body = <LoadingSavedScores />;
+    else if (sessionJudge)
+      body = (
+        <JudgeScoringPortal
+          key={`${pinLiveRound.id}-${sessionJudge.id}`}
+          competition={competition}
+          activeRound={pinLiveRound}
+          lockedJudgeId={sessionJudge.id}
+          onScoreSubmitted={() => setRefreshTrigger((prev) => prev + 1)}
+          onSignOut={signOutPinJudge}
+          pinRound
+          deadline={cloud.pinDeadline}
+          pitch={{ sections: cloud.round1Sections ?? [], entries: cloud.entries ?? {}, watch: watchEntries }}
+          clockOffsetMs={cloud.clockOffsetMs ?? 0}
+          registerFlush={(flush) => {
+            pinFlushRef.current = flush;
+          }}
+        />
+      );
+    else if (picked)
+      body = (
+        <JudgePinEntry
+          key={picked.id}
+          judge={picked}
+          onSubmit={(pin) => judgePinSignIn(picked.id, pinLiveRound.id, pin)}
+          onBack={() => setPinPickId(null)}
+        />
+      );
+    else
+      body = (
+        <>
+          {/* Staff used "Sign out everywhere" on this device's judge. */}
+          {cloud.signedOutByStaff && (
+            <p role="alert" className="max-w-xl mx-auto text-sm font-semibold text-tac-gold-200 bg-tac-gold-950 border border-tac-gold-800 rounded-sm px-4 py-3">
+              {SIGNED_OUT_BY_STAFF}
+            </p>
+          )}
+          <JudgeNamePicker
+            judges={round1Judges(competition)}
+            onPick={(id) => setPinPickId(id)}
+            labelFor={(b) => boothLabel(competition, b)}
+            contactTac
+          />
+        </>
+      );
+    return (
+      <div className="min-h-screen bg-tac-ink-900 text-tac-stone-100 flex flex-col font-body">
+        <JudgeHeader
+          judge={sessionJudge}
+          onNotYou={sessionJudge ? signOutPinJudge : undefined}
+        />
+        <main className="flex-1 w-full mx-auto px-4 py-5 space-y-4">{body}</main>
+        <footer className="py-6 text-center">
+          <button onClick={() => setMode('start')} className="text-xs text-tac-stone-500 hover:text-tac-stone-300 underline underline-offset-2">
+            Staff? Go to the start screen
+          </button>
+        </footer>
+      </div>
+    );
+  }
+
   if (mode === 'judge') {
     const judge = competition.judges.find((j) => j.id === judgeId);
     // Steph's story D: Round 1 judges only ever see Round 1, finale judges
@@ -352,7 +526,7 @@ export const App: React.FC = () => {
             <button
               onClick={handleResetDefaults}
               className="flex items-center space-x-1 px-3 py-1.5 bg-tac-ink-900 hover:bg-tac-ink-700 text-tac-stone-400 hover:text-tac-stone-200 text-xs rounded-xs border border-tac-ink-700 transition-colors"
-              title="Reset all data to official Topgolf Birmingham defaults"
+              title="Reset to the sample data"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset Defaults</span>
@@ -377,7 +551,58 @@ export const App: React.FC = () => {
               onRenameBooth={handleRenameBooth}
               onBoothDetails={handleBoothDetails}
               competition={competition}
+              hideBooths={hideBooths}
+              grace={
+                // EH Round 1 grace period: PIN rounds with a close time set.
+                cloud.enabled &&
+                activeRound &&
+                activeRound.roundType !== 'finale' &&
+                cloud.pinRounds?.[activeRound.id] &&
+                cloud.roundCloseAt?.[activeRound.id]
+                  ? {
+                      closeAt: cloud.roundCloseAt[activeRound.id]!,
+                      graces: cloud.roundGrace ?? {},
+                      judgeNames: Object.fromEntries(competition.judges.map((j) => [j.id, j.name])),
+                      needing: () =>
+                        judgesNeedingGrace({
+                          comp: competition,
+                          round: activeRound,
+                          listIds: Object.keys(cloud.roundPins ?? {}),
+                          subs: storageService.getAllSubmissions(),
+                        }),
+                      onStart: (ids, until) => startGrace(activeRound.id, ids, until),
+                      onEnd: (ids) => endGrace(activeRound.id, ids),
+                    }
+                  : undefined
+              }
             />
+
+            {/* EH Round 1 judge PINs (docs/eh-round1-data-design.md) */}
+            {activeRound && activeRound.roundType !== 'finale' && (
+              <RoundJudgePins
+                key={activeRound.id}
+                enabled={cloud.enabled}
+                round={activeRound}
+                judges={round1Judges(competition)}
+                pins={cloud.roundPins ?? {}}
+                isPinRound={!!cloud.pinRounds?.[activeRound.id]}
+                tries={cloud.pinTries ?? {}}
+                onUnlock={(judgeId) => unlockJudgePin(judgeId)}
+                devices={cloud.signedInDevices ?? {}}
+                onSignOutEverywhere={(judgeId) => signOutJudgeEverywhere(judgeId)}
+                onAddJudge={handleAddPinJudge}
+                onSavePin={(judgeId, name, pin) => saveJudgePin(activeRound.id, judgeId, name, pin)}
+                onTogglePinRound={async (on) => {
+                  // Turning PIN sign-in on writes the rubric copy first.
+                  if (on) await writeRubricLimits(activeRound);
+                  return setPinRound(activeRound.id, on);
+                }}
+                storedLimits={cloud.rubricLimits?.[activeRound.id]}
+                closeAt={cloud.roundCloseAt?.[activeRound.id] ?? null}
+                onWriteRubricCopy={() => writeRubricLimits(activeRound)}
+                onSaveCloseAt={(iso) => setRoundCloseAt(activeRound.id, iso)}
+              />
+            )}
 
             {/* Story F: the finale timer, while the finale is live */}
             {competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live') && <FinaleTimerPanel />}
@@ -395,10 +620,11 @@ export const App: React.FC = () => {
               competition={competition}
               onUpdateCompetition={setCompetition}
               onSwitchToJudgeView={() => setActiveTab('judge')}
+              hideBooths={hideBooths}
             />
 
             {/* Team editor (MSP-43) */}
-            <TeamEditor competition={competition} onUpdateCompetition={setCompetition} />
+            <TeamEditor competition={competition} onUpdateCompetition={setCompetition} hideBooths={hideBooths} />
 
             {/* Floor support access (Steph, Oct 20) */}
             <FloorSupportViewers enabled={cloud.enabled} viewers={cloud.viewers} onSave={saveViewer} onRemove={removeViewer} />
@@ -407,6 +633,7 @@ export const App: React.FC = () => {
             <RegionalBonusPanel
               competition={competition}
               onSelectWinningRegion={handleSelectWinningRegion}
+              hideBooths={hideBooths}
             />
           </div>
         )}
@@ -423,6 +650,7 @@ export const App: React.FC = () => {
               onRefreshData={() => setRefreshTrigger((prev) => prev + 1)}
               onFinalizeRound={handleFinalizeRound}
               onSwapFinalist={handleSwapFinalist}
+              hideBooths={hideBooths}
             />
           </div>
         )}

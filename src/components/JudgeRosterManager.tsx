@@ -8,6 +8,9 @@ interface JudgeRosterManagerProps {
   competition: Competition;
   onUpdateCompetition: (comp: Competition) => void;
   onSwitchToJudgeView: () => void;
+  // EH Round 1 (a PIN round): one group, no booths. No booth picker, and a
+  // new Round 1 judge joins the one group, so they score every team.
+  hideBooths?: boolean;
 }
 
 const inputClass =
@@ -19,13 +22,15 @@ const RosterList: React.FC<{
   roster: JudgeRoster;
   competition: Competition;
   onUpdateCompetition: (comp: Competition) => void;
-}> = ({ roster, competition, onUpdateCompetition }) => {
+  hideBooths?: boolean;
+}> = ({ roster, competition, onUpdateCompetition, hideBooths = false }) => {
   const [judgeName, setJudgeName] = useState('');
   const [judgeEmail, setJudgeEmail] = useState('');
   const [booth, setBooth] = useState(NO_BOOTH);
   const [nameError, setNameError] = useState('');
   const booths = boothList(competition);
   const isFinale = roster === 'finale';
+  const showBooths = !isFinale && !hideBooths;
   const judges = competition.judges.filter((j) => isFinaleJudge(j) === isFinale);
   const refresh = () => onUpdateCompetition(storageService.getCompetition());
 
@@ -44,7 +49,7 @@ const RosterList: React.FC<{
     storageService.addJudge({
       name: judgeName.trim(),
       email: judgeEmail.trim() || undefined,
-      ...(isFinale ? { roster: 'finale' as const } : { boothAssigned: booth || undefined }),
+      ...(isFinale ? { roster: 'finale' as const } : { boothAssigned: (hideBooths ? booths[0] : booth) || undefined }),
     });
     refresh();
     setJudgeName('');
@@ -78,14 +83,16 @@ const RosterList: React.FC<{
         </h3>
         <p className="text-[11px] text-tac-stone-400 mt-0.5">
           {isFinale
-            ? 'They score every finalist in the finale. No booth.'
+            ? `They score every finalist in the finale.${hideBooths ? '' : ' No booth.'}`
+            : hideBooths
+            ? 'Every Round 1 judge scores every team.'
             : 'Each judge scores only the teams at their booth. Booths come from the Booths list in Competition Rounds.'}
         </p>
       </div>
 
       <form
         onSubmit={handleAdd}
-        className={`grid grid-cols-1 gap-2 bg-tac-ink-900 p-3 rounded-xs border border-tac-ink-700 ${isFinale ? 'sm:grid-cols-[1fr_1fr_auto]' : 'sm:grid-cols-[1fr_1fr_1fr_auto]'}`}
+        className={`grid grid-cols-1 gap-2 bg-tac-ink-900 p-3 rounded-xs border border-tac-ink-700 ${showBooths ? 'sm:grid-cols-[1fr_1fr_1fr_auto]' : 'sm:grid-cols-[1fr_1fr_auto]'}`}
       >
         <input
           type="text"
@@ -107,7 +114,7 @@ const RosterList: React.FC<{
           onChange={(e) => setJudgeEmail(e.target.value)}
           className={inputClass}
         />
-        {!isFinale && boothSelect(booth, setBooth, 'Assigned booth')}
+        {showBooths && boothSelect(booth, setBooth, 'Assigned booth')}
         <button
           type="submit"
           className="px-3 py-1.5 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-bold text-xs rounded-xs shrink-0 flex items-center justify-center space-x-1"
@@ -133,7 +140,7 @@ const RosterList: React.FC<{
               <span className="text-[11px] text-tac-stone-400">{judge.email || 'No email'}</span>
             </div>
             <div className="flex items-center gap-1.5">
-              {!isFinale && (
+              {showBooths && (
                 <div className="w-44">
                   {boothSelect(judge.boothAssigned || NO_BOOTH, (v) => handleMove(judge, v), `Booth for ${judge.name}`)}
                 </div>
@@ -162,6 +169,7 @@ export const JudgeRosterManager: React.FC<JudgeRosterManagerProps> = ({
   competition,
   onUpdateCompetition,
   onSwitchToJudgeView,
+  hideBooths = false,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -210,8 +218,8 @@ export const JudgeRosterManager: React.FC<JudgeRosterManagerProps> = ({
 
       {/* No QR code here: TAC makes its own from the app address (Steph, Oct 12). */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <RosterList roster="booth" competition={competition} onUpdateCompetition={onUpdateCompetition} />
-        <RosterList roster="finale" competition={competition} onUpdateCompetition={onUpdateCompetition} />
+        <RosterList roster="booth" competition={competition} onUpdateCompetition={onUpdateCompetition} hideBooths={hideBooths} />
+        <RosterList roster="finale" competition={competition} onUpdateCompetition={onUpdateCompetition} hideBooths={hideBooths} />
       </div>
     </div>
   );

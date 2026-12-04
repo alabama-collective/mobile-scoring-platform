@@ -69,7 +69,7 @@ describe('Which scores are in, booth by booth', () => {
     expect(boardRound(closed, 'round1')).toEqual({ finaleHidden: true });
     expect(boardRound(closed, 'all').round?.roundType).toBe('booth');
     render(<FloorStatusBoard competition={closed} scope="round1" marks={[]} />);
-    expect(screen.getByText('Pitch booth judging is complete.')).toBeInTheDocument();
+    expect(screen.getByText('Round 1 judging is complete.')).toBeInTheDocument();
     expect(screen.queryByText(/finale is under way/)).not.toBeInTheDocument();
   });
 });
@@ -96,9 +96,9 @@ describe('The status board screen', () => {
     );
   });
 
-  it('a Round 1-only viewer sees "Pitch booth judging is complete." during the finale', () => {
+  it('a Round 1-only viewer sees "Round 1 judging is complete." during the finale', () => {
     render(<FloorStatusBoard competition={withLive(comp(), 1)} scope="round1" marks={[]} />);
-    expect(screen.getByText('Pitch booth judging is complete.')).toBeInTheDocument();
+    expect(screen.getByText('Round 1 judging is complete.')).toBeInTheDocument();
     expect(screen.queryByText(/Jamie Cole/)).not.toBeInTheDocument();
   });
 

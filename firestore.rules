@@ -80,8 +80,15 @@ service cloud.firestore {
             && getAfter(sub).data.uid == request.auth.uid;
         }
 
+        // A draft is never shown as "in". Older scores without a state count
+        // as submitted.
+        function scoreIsSubmitted() {
+          let sub = /databases/$(database)/documents/competitions/$(compId)/submissions/$(statusId);
+          return getAfter(sub).data.get('state', 'submitted') == 'submitted';
+        }
+
         allow read: if isStaff() || (isViewer(compId) && viewerSeesRound(compId, roundId));
-        allow create, update: if (isStaff() && statusOk()) || judgeMayMark();
+        allow create, update: if (isStaff() && statusOk()) || (judgeMayMark() && scoreIsSubmitted());
         allow delete: if isStaff();
       }
 
@@ -96,33 +103,274 @@ service cloud.firestore {
           return comp.liveRounds.get(roundId, false) == true;
         }
 
+        // EH Round 1 (docs/eh-round1-data-design.md): in a round with a PIN
+        // list, scores follow the signed in judge, not the device. Staff mark
+        // those rounds in the competition's pinRounds. Every other round
+        // (booths, finale) keeps the per-phone rule.
+        function pinRound(roundId) {
+          let comp = get(/databases/$(database)/documents/competitions/$(compId)).data;
+          return comp.get('pinRounds', {}).get(roundId, false) == true;
+        }
+
+        // This phone's PIN session belongs to this judge and this round.
+        function sessionIs(judgeId, roundId) {
+          let session = /databases/$(database)/documents/judgeSessions/$(request.auth.uid);
+          return exists(session)
+            && get(session).data.judgeId == judgeId
+            && get(session).data.roundId == roundId;
+        }
+
+        // Who a score belongs to: the session's judge in a PIN round, the
+        // phone that saved it in any other round.
+        function ownsScore(d) {
+          return pinRound(d.roundId)
+            ? sessionIs(d.judgeId, d.roundId)
+            : d.uid == request.auth.uid;
+        }
+
         // One record per round, team and judge: the record's ID must match its contents.
         function wellFormed() {
           let d = request.resource.data;
           return d.keys().hasAll(['id', 'judgeId', 'judgeName', 'teamId', 'roundId', 'scores', 'rawTotal', 'submittedAt', 'uid'])
             && d.keys().hasOnly(['id', 'judgeId', 'judgeName', 'teamId', 'roundId', 'scores', 'rawTotal',
-                                 'feedbackWorkedWell', 'feedbackCouldImprove', 'submittedAt', 'updatedAt', 'uid', 'savedAt'])
+                                 'feedbackWorkedWell', 'feedbackCouldImprove', 'submittedAt', 'updatedAt', 'uid', 'savedAt', 'state',
+                                 'version', 'saveId', 'basedOn'])
             && d.id == subId
             && subId == d.roundId + '__' + d.teamId + '__' + d.judgeId
             && d.scores is map
-            && d.rawTotal is number;
+            && d.rawTotal is number
+            && d.get('state', 'submitted') in ['draft', 'submitted'];
+        }
+
+        // EH Round 1 score rules (docs/eh-round1-data-design.md, "Database
+        // rules for scores"), PIN rounds only. Staff saves write the rubric
+        // copy rubricLimits.{roundId} on the competition: ids and max, padded
+        // to 8 slots (unused slots have max 0), checked slot by slot.
+        function slotOk(s, lim, i) {
+          return !s.keys().hasAny([lim.ids[i]])
+            || (s[lim.ids[i]] is int && s[lim.ids[i]] >= 0 && s[lim.ids[i]] <= lim.max[i]);
+        }
+        function slotFilled(s, lim, i) {
+          return lim.max[i] == 0 || s.keys().hasAny([lim.ids[i]]);
+        }
+        function pointsOk(d) {
+          let comp = get(/databases/$(database)/documents/competitions/$(compId)).data;
+          let lim = comp.get('rubricLimits', {}).get(d.roundId, null);
+          let s = d.scores;
+          return lim != null
+            // Only rubric categories, each a whole number from 0 to its points.
+            && s.keys().hasOnly(lim.ids)
+            && slotOk(s, lim, 0) && slotOk(s, lim, 1) && slotOk(s, lim, 2) && slotOk(s, lim, 3)
+            && slotOk(s, lim, 4) && slotOk(s, lim, 5) && slotOk(s, lim, 6) && slotOk(s, lim, 7)
+            // The total adds up. A missing category counts as 0.
+            && d.rawTotal == s.get(lim.ids[0], 0) + s.get(lim.ids[1], 0) + s.get(lim.ids[2], 0)
+                           + s.get(lim.ids[3], 0) + s.get(lim.ids[4], 0) + s.get(lim.ids[5], 0)
+                           + s.get(lim.ids[6], 0) + s.get(lim.ids[7], 0)
+            // A submitted score has every category; a draft may be partial.
+            && (d.get('state', 'submitted') != 'submitted'
+                || (slotFilled(s, lim, 0) && slotFilled(s, lim, 1) && slotFilled(s, lim, 2) && slotFilled(s, lim, 3)
+                    && slotFilled(s, lim, 4) && slotFilled(s, lim, 5) && slotFilled(s, lim, 6) && slotFilled(s, lim, 7)));
+        }
+        // The judge is on the round's list (the record that holds their PIN).
+        function onRoundList(d) {
+          return exists(/databases/$(database)/documents/rounds/$(d.roundId)/judges/$(d.judgeId));
+        }
+        // Before the round's close time, by the database's own clock. No
+        // close time set: no deadline.
+        function beforeClose(roundId) {
+          let roundPath = /databases/$(database)/documents/rounds/$(roundId);
+          return !exists(roundPath)
+            || !('closeAt' in get(roundPath).data)
+            || request.time < get(roundPath).data.closeAt;
+        }
+        // Grace period: after the close time, a judge with an entry in the
+        // round record's graceUntil map (set by staff) may still save until
+        // then. The same record beforeClose reads, so no extra lookup. An
+        // entry that is not a time never counts.
+        function hasGrace(d) {
+          let roundPath = /databases/$(database)/documents/rounds/$(d.roundId);
+          let until = exists(roundPath) ? get(roundPath).data.get('graceUntil', {}).get(d.judgeId, null) : null;
+          return until is timestamp && request.time < until;
+        }
+        // Two devices, one judge (PIN rounds): every save names the saved
+        // version it started from (basedOn = that version's saveId, '' for
+        // none). A save from an out-of-date version is refused, so one device
+        // can never quietly replace the other's newer save, and a queued
+        // offline chain built on an old version is refused as a whole. Old
+        // scores with no version: the first versioned save starts from ''.
+        function versionOk(d) {
+          let old = resource == null ? null : resource.data;
+          let oldId = old == null ? '' : old.get('saveId', '');
+          let oldVersion = old == null ? 0 : old.get('version', 0);
+          return d.keys().hasAll(['version', 'saveId', 'basedOn'])
+            && d.saveId is string && d.saveId.size() > 0
+            && d.basedOn is string && d.basedOn != d.saveId
+            && d.basedOn == oldId
+            && d.version is int
+            && d.version == (oldId == '' ? 1 : oldVersion + 1);
+        }
+        function pinScoreOk(d) {
+          return pointsOk(d) && onRoundList(d) && (beforeClose(d.roundId) || hasGrace(d));
         }
 
         function judgeMaySave() {
           // Judges' phones use the automatic anonymous sign in. A Google sign in
-          // (floor support) can never save a score.
+          // (floor support) can never save a score. uid is the device that
+          // saved it last, always this phone.
+          let d = request.resource.data;
           return signedIn()
             && request.auth.token.firebase.sign_in_provider == 'anonymous'
             && wellFormed()
-            && request.resource.data.uid == request.auth.uid
-            && roundIsLive(request.resource.data.roundId);
+            && d.uid == request.auth.uid
+            && roundIsLive(d.roundId)
+            && (!pinRound(d.roundId)
+                || (sessionIs(d.judgeId, d.roundId) && d.keys().hasAny(['state']) && pinScoreOk(d) && versionOk(d)));
         }
 
-        allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+        allow read: if isStaff() || (signedIn() && ownsScore(resource.data));
         allow create: if isStaff() || judgeMaySave();
-        allow update: if isStaff() || (judgeMaySave() && resource.data.uid == request.auth.uid);
+        allow update: if isStaff() || (judgeMaySave() && ownsScore(resource.data));
         allow delete: if isStaff();
       }
+    }
+
+    // EH Round 1 judge PIN sign in (docs/eh-round1-data-design.md, "Sign-in").
+    // The phone first records a try, then opens a session. The session is
+    // allowed only when this phone's latest guess matches the stored PIN.
+
+    function isJudgePhone() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    // EH Round 1 teams and written sections (docs/eh-round1-data-design.md).
+    // A team's entry (challenge, YouTube link, sections) can be read by staff,
+    // and by a device signed in with a PIN: its session names a judge who is
+    // still on that round's PIN list (only PIN rounds have that list). Any
+    // other anonymous sign-in, and floor support, cannot read it. Only staff
+    // (the bulk upload) write it. College and team size live in
+    // entriesPrivate, staff only, because the rules can hide a whole record
+    // but not one field.
+    match /entries/{teamId} {
+      function hasPinSession() {
+        let session = /databases/$(database)/documents/judgeSessions/$(request.auth.uid);
+        return isJudgePhone()
+          && exists(session)
+          && exists(/databases/$(database)/documents/rounds/$(get(session).data.roundId)/judges/$(get(session).data.judgeId));
+      }
+      allow read: if isStaff() || hasPinSession();
+      allow create, update: if isStaff()
+        && request.resource.data.keys().hasOnly(['challenge', 'youtubeUrl', 'sections', 'updatedAt'])
+        && request.resource.data.sections is map;
+      allow delete: if isStaff();
+    }
+    match /entriesPrivate/{teamId} {
+      allow read, write: if isStaff();
+    }
+
+    // EH Round 1: the round's own record holds its close time and the grace
+    // period (graceUntil: judge id -> time), each stored once. Every signed-in
+    // device may read it (the judges' countdown); only staff set it.
+    match /rounds/{roundId} {
+      allow read: if signedIn();
+      allow create, update: if isStaff()
+        && request.resource.data.keys().hasOnly(['closeAt', 'updatedAt', 'graceUntil'])
+        && request.resource.data.closeAt is timestamp
+        && request.resource.data.get('graceUntil', {}) is map;
+      allow delete: if isStaff();
+    }
+
+    // The PIN, and "this judge is on the Round 1 list". Staff only: a judge's
+    // phone can never read any PIN. The session rule below still reads it.
+    match /rounds/{roundId}/judges/{judgeId} {
+      allow read, delete: if isStaff();
+      // Staff only: the PIN and the name. (The grace period lives on the
+      // round's record, which judges' phones can read.)
+      allow create, update: if isStaff()
+        && request.resource.data.keys().hasOnly(['pin', 'name', 'updatedAt']);
+    }
+
+    // Step 1: one counted try per write. The guess and the new count save
+    // together, and the count may only go up by 1 from below 5.
+    match /pinAttempts/{judgeId} {
+      function countBefore() {
+        return resource == null ? 0 : resource.data.count;
+      }
+      function tryOk() {
+        let d = request.resource.data;
+        return isJudgePhone()
+          && d.keys().hasOnly(['count', 'guess', 'uid', 'at'])
+          && d.uid == request.auth.uid
+          && d.guess is string
+          && d.at == request.time
+          && countBefore() < 5
+          && d.count == countBefore() + 1
+          && guessIsOwn();
+      }
+      // A phone may only open a session with a guess it saved itself. When a
+      // different phone records a try, its write must replace the stored
+      // guess; it cannot keep another phone's guess under its own ID.
+      function guessIsOwn() {
+        return resource == null
+          || resource.data.uid == request.auth.uid
+          || request.resource.data.diff(resource.data).affectedKeys().hasAny(['guess']);
+      }
+      // The count goes back to 0, and the guess is cleared, only in the same
+      // write that opens this phone's session for this judge, so a phone
+      // cannot clear its own lock. Clearing the guess lets a second device
+      // for the same judge then enter the same PIN.
+      function resetOnSignIn() {
+        let session = /databases/$(database)/documents/judgeSessions/$(request.auth.uid);
+        return isJudgePhone()
+          && resource != null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count', 'guess'])
+          && request.resource.data.count == 0
+          && request.resource.data.guess == ''
+          && !exists(session)
+          && existsAfter(session)
+          && getAfter(session).data.judgeId == judgeId;
+      }
+
+      // Staff unlock a name by setting its count back to 0. They may also
+      // clear the stored guess, and change nothing else.
+      function staffUnlock() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
+        return isStaff()
+          && resource != null
+          && changed.hasOnly(['count', 'guess'])
+          && request.resource.data.count == 0
+          && (!changed.hasAny(['guess']) || request.resource.data.guess == '');
+      }
+
+      allow read: if isStaff();
+      allow create: if tryOk();
+      allow update: if tryOk() || resetOnSignIn() || staffUnlock();
+    }
+
+    // Step 2: open a session that ties this phone to one judge.
+    match /judgeSessions/{uid} {
+      function sessionOk() {
+        let d = request.resource.data;
+        let judgePath = /databases/$(database)/documents/rounds/$(d.roundId)/judges/$(d.judgeId);
+        let attemptPath = /databases/$(database)/documents/pinAttempts/$(d.judgeId);
+        return isJudgePhone()
+          && request.auth.uid == uid
+          && d.keys().hasOnly(['judgeId', 'roundId', 'startedAt'])
+          && d.judgeId is string
+          && d.roundId is string
+          && d.startedAt == request.time
+          && exists(judgePath)
+          && exists(attemptPath)
+          && get(attemptPath).data.uid == uid
+          && get(attemptPath).data.guess == get(judgePath).data.pin
+          && getAfter(attemptPath).data.count == 0;
+      }
+
+      allow create: if sessionOk();
+      // The phone reads its own session to know who is signed in, and
+      // deletes it to sign out. Staff can see every session (the device count
+      // on the admin page) and remove them ("Sign out everywhere", for a lost
+      // or borrowed device). A judge's device never sees another's.
+      allow read, delete: if isStaff() || (signedIn() && request.auth.uid == uid);
     }
 
     match /{document=**} {

@@ -12,6 +12,14 @@ export const NO_BOOTH = '';
 export const boothList = (comp: Competition): string[] =>
   comp.rounds.find((r) => r.roundType === 'booth')?.boothCategories ?? [];
 
+// EH Round 1 has no booths: every judge scores every team, in one group named
+// "Round 1". When Round 1 is a PIN round, staff screens and the export say
+// nothing about booths. Rounds that aren't PIN rounds keep their booths.
+export const boothsHidden = (comp: Competition, pinRounds: Record<string, boolean> | undefined): boolean => {
+  const round1 = comp.rounds.find((r) => r.roundType === 'booth');
+  return !!round1 && !!pinRounds?.[round1.id];
+};
+
 export const isFinaleJudge = (judge: Judge): boolean => judge.roster === 'finale';
 
 // Steph, Oct 20: booths are named "Booth 1" to "Booth 10", with the category

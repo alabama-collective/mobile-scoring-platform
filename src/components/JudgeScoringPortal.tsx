@@ -1,7 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { formatCentral } from '../services/closeTime';
+import { countdownFor, type Countdown, type CountdownTone } from '../services/countdown';
+import { PitchPanels } from './PitchPanels';
+import { TAC_INBOX, TacEmail } from './JudgeShell';
+import { useWideScreen } from '../hooks/useWideScreen';
+import type { EhEntry } from '../services/pitchVideo';
+import type { Round1Section } from '../services/ehUpload';
 import { Competition, Round, JudgeScoreSubmission } from '../types';
-import { useCloudState } from '../services/cloud';
-import { storageService } from '../services/storageService';
+import { useCloudState, clearConflict } from '../services/cloud';
+import { isSubmittedScore } from '../services/scoring';
+import { nextScoreState, scoresForRubric } from '../services/judgeScores';
+import type { ScoreConflict } from '../services/scoreConflicts';
+import { storageService, DATA_CHANGED_EVENT, submissionId } from '../services/storageService';
 import { JudgeBandStrip } from './JudgeBandStrip';
 import { JudgeFinaleTimer } from './FinaleTimer';
 import { judgesForRound, teamsForJudge, isFinaleJudge, boothLabel } from '../services/booths';
@@ -15,6 +25,7 @@ import {
   AlertTriangle,
   Plus,
   Minus,
+  LogOut,
 } from 'lucide-react';
 
 interface JudgeScoringPortalProps {
@@ -24,14 +35,150 @@ interface JudgeScoringPortalProps {
   // MSP-46: set when the judge picked their name on the start screen flow.
   // The name then shows in the judge header, not as a dropdown here.
   lockedJudgeId?: string;
+  // EH Round 1, PIN rounds only: delete this device's session and go back to
+  // the name list. Same as "Not you?" in the header.
+  onSignOut?: () => void;
+  // EH Round 1 (docs/eh-round1-data-design.md): in a PIN round, scores follow
+  // the signed-in judge, drafts save by themselves, and only submitted scores
+  // count. Other rounds keep the Submit / Update Score flow.
+  pinRound?: boolean;
+  // PIN rounds: gives App a "save now" to call before signing out.
+  registerFlush?: (flush: (() => void) | null) => void;
+  // Tab 5, PIN rounds: the round's close time and this judge's grace time
+  // (UTC), and how far the database's clock is ahead of this phone's.
+  deadline?: { closeAt: string | null; graceUntil: string | null } | null;
+  clockOffsetMs?: number;
+  // Tab 4, PIN rounds: the written sections, the entries this phone has
+  // (undefined while loading, null if a team has none), and a way to ask for
+  // the open and next teams' entries.
+  pitch?: {
+    sections: Round1Section[];
+    entries: Record<string, EhEntry | null>;
+    watch: (teamIds: string[]) => () => void;
+  };
 }
+
+// The countdown box's colours (docs/eh-round1-data-design.md, "Countdown").
+const TONE_CLASS: Record<CountdownTone, string> = {
+  green: 'bg-green-950 border-green-600 text-green-200',
+  orange: 'bg-orange-950 border-orange-500 text-orange-200',
+  red: 'bg-red-950 border-red-500 text-red-200',
+  yellow: 'bg-yellow-300 border-yellow-500 text-tac-ink-950',
+  closed: 'bg-tac-ink-950 border-tac-ink-600 text-tac-stone-300',
+};
+
+// Days left, by the database's clock (worked out in the portal, which
+// re-checks every 30 seconds).
+const CountdownBox: React.FC<{ countdown: Countdown }> = ({ countdown: c }) => {
+  return (
+    <div
+      role="status"
+      aria-label="Scoring deadline"
+      data-tone={c.tone}
+      className={`rounded-sm border-2 px-4 py-3 text-center ${TONE_CLASS[c.tone]}`}
+    >
+      <p className="font-display text-2xl font-bold">{c.headline}</p>
+      <p className="text-xs mt-1 opacity-90">{c.note}</p>
+    </div>
+  );
+};
+
+// Drafts save this long after the judge stops typing.
+export const AUTOSAVE_DELAY_MS = 2000;
+
+// Two devices, one judge (PIN rounds): this device's save was refused because
+// the other device saved a newer version first. Lists only what differs
+// between the judge's typing and the saved score, to apply again or drop.
+interface ScoreStart {
+  scores: Record<string, number>;
+  worked: string;
+  improve: string;
+}
+interface ConflictChanges {
+  criteria: Round['rubric']['criteria'];
+  worked: boolean;
+  improve: boolean;
+}
+// What the judge changed and the saved score doesn't already have: changed
+// since the form was loaded (when known: lost on a refresh, and then every
+// difference counts), and different from the newer score.
+export const myChanges = (
+  conflict: ScoreConflict,
+  criteria: Round['rubric']['criteria'],
+  start: ScoreStart | undefined
+): ConflictChanges => {
+  const { mine, newer } = conflict;
+  const changed = (a: unknown, from: unknown, saved: unknown) => (start ? a !== from : true) && a !== saved;
+  return {
+    criteria: criteria.filter((c) => changed(mine.scores[c.id], start?.scores[c.id], newer?.scores[c.id])),
+    worked: changed(mine.feedbackWorkedWell || '', start?.worked, newer?.feedbackWorkedWell || ''),
+    improve: changed(mine.feedbackCouldImprove || '', start?.improve, newer?.feedbackCouldImprove || ''),
+  };
+};
+
+const ConflictBox: React.FC<{
+  conflict: ScoreConflict;
+  changes: ConflictChanges;
+  maxPossible: number;
+  onUseMine: () => void;
+  onKeepSaved: () => void;
+}> = ({ conflict, changes, maxPossible, onUseMine, onKeepSaved }) => {
+  const { mine, newer } = conflict;
+  const show = (v: number | undefined) => (v === undefined ? '-' : String(v));
+  const lines = [
+    ...changes.criteria.map((c) => `${c.title}: yours ${show(mine.scores[c.id])}, saved ${show(newer?.scores[c.id])}`),
+    ...(changes.worked ? [`One thing that worked well: yours "${mine.feedbackWorkedWell || ''}", saved "${newer?.feedbackWorkedWell || ''}"`] : []),
+    ...(changes.improve
+      ? [`One thing that would make it stronger: yours "${mine.feedbackCouldImprove || ''}", saved "${newer?.feedbackCouldImprove || ''}"`]
+      : []),
+  ];
+  const newerState = newer ? (isSubmittedScore(newer) ? 'Submitted' : 'Draft') : null;
+  return (
+    <div role="alert" aria-label="Changed on your other device" className="bg-red-950 border border-red-700 rounded-sm p-3 space-y-2 text-xs text-red-100">
+      <p className="font-bold text-sm text-white">Changed on your other device.</p>
+      <p>
+        {newer
+          ? `We loaded the newer score (${newerState}, ${newer.rawTotal}/${maxPossible}). Your changes below weren't saved.`
+          : "We loaded the saved score (nothing saved yet). Your changes below weren't saved."}
+      </p>
+      <div aria-label="Your changes (not saved)" className="bg-red-900/40 rounded-xs p-2">
+        <p className="font-semibold text-red-200 mb-1">Your changes (not saved)</p>
+        {lines.length ? (
+          <ul className="list-disc pl-4 space-y-0.5">
+            {lines.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>Your changes match the saved score.</p>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={onUseMine} className="px-3 py-1.5 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-bold rounded-xs">
+          Use my changes
+        </button>
+        <button type="button" onClick={onKeepSaved} className="px-3 py-1.5 border border-red-600 text-red-100 hover:text-white rounded-xs">
+          Keep the saved score
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   competition,
   activeRound,
   onScoreSubmitted,
   lockedJudgeId,
+  onSignOut,
+  pinRound = false,
+  registerFlush,
+  deadline = null,
+  clockOffsetMs = 0,
+  pitch,
 }) => {
+  // Tab 4 (Steph's Canva layout): laptop or narrow screen, PIN rounds only.
+  const wide = useWideScreen() && pinRound;
   // Steph's story D: the Round 1 judge list for Round 1, the finale list for the finale.
   const judges = judgesForRound(competition, activeRound);
 
@@ -39,6 +186,24 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const [selectedJudgeId, setSelectedJudgeId] = useState<string>(() => {
     return localStorage.getItem('tac_current_judge_id') || judges[0]?.id || '';
   });
+
+  // Tab 5, PIN rounds: the countdown, by the database's clock. Re-checked
+  // every 30 seconds, so it changes at midnight CT and at the close time
+  // without a reload. After the close time a judge without grace (or whose
+  // grace has ended) can no longer score: the database would refuse it.
+  const closeAt = pinRound ? deadline?.closeAt ?? null : null;
+  const [phoneNow, setPhoneNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!closeAt) return undefined;
+    const t = window.setInterval(() => setPhoneNow(Date.now()), 30000);
+    return () => window.clearInterval(t);
+  }, [closeAt]);
+  const countdown = closeAt
+    ? countdownFor({ closeAt, graceUntil: deadline?.graceUntil ?? null, nowMs: phoneNow + clockOffsetMs })
+    : null;
+  const scoringClosed = countdown?.tone === 'closed';
+  const closedRef = useRef(scoringClosed);
+  closedRef.current = scoringClosed;
 
   const effectiveJudgeId = lockedJudgeId ?? selectedJudgeId;
   const currentJudge = judges.find((j) => j.id === effectiveJudgeId) || judges[0];
@@ -51,6 +216,13 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const selectedTeam = teams.find((t) => t.id === selectedTeamId) || teams[0];
   const currentTeamIndex = teams.findIndex((t) => t.id === selectedTeam?.id);
   const nextTeam = currentTeamIndex >= 0 && currentTeamIndex < teams.length - 1 ? teams[currentTeamIndex + 1] : null;
+
+  // Tab 4: the open team's entry, and the next one so switching is instant.
+  const watchPitch = pitch?.watch;
+  useEffect(() => {
+    if (!pinRound || !watchPitch) return undefined;
+    return watchPitch([selectedTeam?.id, nextTeam?.id].filter((x): x is string => !!x));
+  }, [pinRound, watchPitch, selectedTeam?.id, nextTeam?.id]);
 
   // Scoring Form State
   const [scores, setScores] = useState<Record<string, number>>({});
@@ -67,18 +239,27 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   // "sent" apart from "changed since you sent it".
   const [submittedScores, setSubmittedScores] = useState<Record<string, number> | null>(null);
 
-  // Load existing submission if judge already scored this team (MSP-24)
-  useEffect(() => {
-    if (!currentJudge || !selectedTeam || !activeRound) return;
+  // The judge's saved score for the open team, from this device's copy.
+  const savedForTeam = (teamId: string | undefined) =>
+    !currentJudge || !teamId
+      ? undefined
+      : storageService
+          .getAllSubmissions()
+          .find((s) => s.judgeId === currentJudge.id && s.teamId === teamId && s.roundId === activeRound.id);
 
-    const allSubs = storageService.getAllSubmissions();
-    const existing = allSubs.find(
-      (s) =>
-        s.judgeId === currentJudge.id &&
-        s.teamId === selectedTeam.id &&
-        s.roundId === activeRound.id
-    );
-
+  // Put a saved score (or a blank form) on screen. Used on opening a team and,
+  // in PIN rounds, when that team's saved score changes (see below).
+  // Two devices: what the form was last loaded with (a saved score, or
+  // nothing). The judge's own saves don't change it, so it marks what the
+  // judge changed since, across a chain of saves made offline.
+  const startRef = useRef<ScoreStart>({ scores: {}, worked: '', improve: '' });
+  const startBySave = useRef(new Map<string, ScoreStart>());
+  const fillForm = (existing: JudgeScoreSubmission | undefined) => {
+    startRef.current = {
+      scores: existing?.scores ?? {},
+      worked: existing?.feedbackWorkedWell || '',
+      improve: existing?.feedbackCouldImprove || '',
+    };
     setEntryNotes({});
     setFormError('');
     if (existing) {
@@ -96,7 +277,136 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       setSubmittedScores(null);
       setIsEditing(false);
     }
+  };
+
+  // Load existing submission if judge already scored this team (MSP-24)
+  useEffect(() => {
+    if (!currentJudge || !selectedTeam || !activeRound) return;
+    fillForm(savedForTeam(selectedTeam.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTeamId, effectiveJudgeId, activeRound.id]);
+
+  // ---- EH Round 1 auto-save (PIN rounds only) --------------------------------
+  // A change marks the form changed and restarts the 2-second timer. Leaving
+  // the team, signing out or closing the screen saves straight away. Loading a
+  // team's saved score is never a change.
+  const changedRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [waiting, setWaiting] = useState(false); // changed, not yet handed to the database
+  const [backToDraft, setBackToDraft] = useState(false);
+  // The judge's other device moved this score from Submitted back to Draft.
+  const [otherBackToDraft, setOtherBackToDraft] = useState(false);
+  // The latest form, for a save made by the timer or on leaving.
+  const formRef = useRef({ scores, feedbackWorked, feedbackImprove, receipt: submissionReceipt, teamId: selectedTeam?.id });
+  formRef.current = { scores, feedbackWorked, feedbackImprove, receipt: submissionReceipt, teamId: selectedTeam?.id };
+
+  const saveNow = (submitting: boolean) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    // Scoring closed: nothing is sent (the database would refuse it).
+    if (closedRef.current) {
+      changedRef.current = false;
+      setWaiting(false);
+      return;
+    }
+    const f = formRef.current;
+    const team = teams.find((t) => t.id === f.teamId);
+    if (!currentJudge || !team) return;
+    const complete = activeRound.rubric.criteria.every((c) => f.scores[c.id] !== undefined);
+    const wasSubmitted = f.receipt?.state === 'submitted';
+    const state = nextScoreState({ submitting, wasSubmitted, complete });
+    const receipt = storageService.submitJudgeScore({
+      judgeId: currentJudge.id,
+      judgeName: currentJudge.name,
+      teamId: team.id,
+      roundId: activeRound.id,
+      scores: f.scores,
+      feedbackWorkedWell: f.feedbackWorked.trim(),
+      feedbackCouldImprove: f.feedbackImprove.trim(),
+      state,
+    }, {
+      // Two devices: the save starts from the version on this form, so the
+      // database refuses it if the other device saved a newer one first.
+      base: f.receipt ? { saveId: f.receipt.saveId, version: f.receipt.version } : null,
+    });
+    changedRef.current = false;
+    setOtherBackToDraft(false);
+    if (receipt.saveId) startBySave.current.set(receipt.saveId, startRef.current);
+    setWaiting(false);
+    setBackToDraft(wasSubmitted && state === 'draft');
+    // Leaving a team: the next team's screen loads its own score.
+    if (team.id === selectedTeamId || (!selectedTeamId && team.id === teams[0]?.id)) {
+      setSubmissionReceipt(receipt);
+      setSubmittedScores(receipt.scores);
+      setIsEditing(true);
+    }
+    if (onScoreSubmitted) onScoreSubmitted();
+  };
+  const saveNowRef = useRef(saveNow);
+  saveNowRef.current = saveNow;
+  const saveIfChanged = () => {
+    if (changedRef.current) saveNowRef.current(false);
+  };
+
+  const markChanged = () => {
+    if (!pinRound || closedRef.current) return;
+    changedRef.current = true;
+    setWaiting(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => saveNowRef.current(false), AUTOSAVE_DELAY_MS);
+  };
+
+  // EH Round 1: the open team follows new data. Scores that arrive after the
+  // screen opened (a judge's second device just signed in), or a change made on
+  // the judge's other device, fill the form, but only when this screen has
+  // nothing unsaved: the judge's own typing is never replaced. The phone's own
+  // save coming back changes nothing on screen.
+  const followSavedRef = useRef(() => {});
+  followSavedRef.current = () => {
+    if (changedRef.current) return;
+    const f = formRef.current;
+    const existing = savedForTeam(f.teamId);
+    if (!existing) return;
+    // Versioned scores: the same saved version is already on screen.
+    if (existing.saveId && existing.saveId === f.receipt?.saveId) return;
+    const same = (a: Record<string, number>, b: Record<string, number>) =>
+      Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
+    const onScreen =
+      same(existing.scores, f.scores) &&
+      (existing.feedbackWorkedWell || '') === f.feedbackWorked.trim() &&
+      (existing.feedbackCouldImprove || '') === f.feedbackImprove.trim() &&
+      (existing.state ?? 'submitted') === (f.receipt?.state ?? (f.receipt ? 'submitted' : undefined));
+    if (onScreen && (!existing.saveId || existing.saveId === f.receipt?.saveId)) return;
+    // Never quietly back to Draft: say so when the other device did it.
+    setOtherBackToDraft(f.receipt?.state === 'submitted' && existing.state === 'draft');
+    fillForm(existing);
+  };
+  useEffect(() => {
+    if (!pinRound) return undefined;
+    const onChanged = () => followSavedRef.current();
+    window.addEventListener(DATA_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, onChanged);
+  }, [pinRound]);
+
+  // Sign out and "Not you?" save first (App calls this), and so does closing
+  // the screen.
+  useEffect(() => {
+    if (!pinRound) return undefined;
+    registerFlush?.(saveIfChanged);
+    return () => {
+      registerFlush?.(null);
+      saveIfChanged();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinRound]);
+
+  // Every way of moving to another team goes through here.
+  const goToTeam = (id: string) => {
+    if (pinRound) saveIfChanged();
+    setBackToDraft(false);
+    setOtherBackToDraft(false);
+    setSelectedTeamId(id);
+  };
 
   const handleJudgeChange = (id: string) => {
     setSelectedJudgeId(id);
@@ -110,6 +420,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
   const handleScoreAdjust = (criterionId: string, delta: number, maxPoints: number) => {
     clearNote(criterionId);
+    markChanged();
     setScores((prev) => {
       const current = prev[criterionId] ?? 0;
       const next = Math.max(0, Math.min(maxPoints, current + delta));
@@ -119,6 +430,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
   const handleScoreDirect = (criterionId: string, val: number) => {
     clearNote(criterionId);
+    markChanged();
     setScores((prev) => ({ ...prev, [criterionId]: val }));
   };
 
@@ -130,11 +442,13 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
     const typed = raw.trim();
     if (typed === '') {
       clearNote(criterionId);
+      markChanged();
       setScores(({ [criterionId]: _gone, ...rest }) => rest);
       return;
     }
     const val = /^\d+$/.test(typed) ? parseInt(typed, 10) : NaN;
     if (Number.isNaN(val) || val > maxPoints) {
+      markChanged();
       setScores((prev) => ({ ...prev, [criterionId]: 0 }));
       setEntryNotes((prev) => ({
         ...prev,
@@ -161,11 +475,17 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentJudge || !selectedTeam) return;
+    if (!currentJudge || !selectedTeam || scoringClosed) return;
     if (blankCategories.length) {
       setFormError(
         `Not sent. Give a score for every category first: ${blankCategories.map((c) => c.title).join(', ')}.`
       );
+      return;
+    }
+
+    // PIN rounds: Submit saves as submitted straight away.
+    if (pinRound) {
+      saveNow(true);
       return;
     }
 
@@ -188,13 +508,84 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   // MSP-45: whether this phone's last saved score has reached the shared database.
   const cloud = useCloudState();
   const sendState = submissionReceipt ? cloud.sends[submissionReceipt.id] : undefined;
+
+  // Two devices, one judge (PIN rounds): this device's save was refused
+  // because the other device saved a newer version first. The form shows the
+  // newer score; the judge's typing is kept to apply again.
+  const openSubId = currentJudge && selectedTeam ? submissionId(activeRound.id, selectedTeam.id, currentJudge.id) : '';
+  const conflict = pinRound && openSubId ? cloud.conflicts?.[openSubId] : undefined;
+  const conflictNewerId = conflict ? conflict.newer?.saveId ?? '' : null;
+  useEffect(() => {
+    if (!conflict || changedRef.current) return;
+    // Load the newer score if the database's answer hasn't reached the form yet.
+    if ((formRef.current.receipt?.saveId ?? '') !== conflictNewerId) {
+      setOtherBackToDraft(false);
+      fillForm(conflict.newer ?? undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conflictNewerId, !!conflict]);
+  // A save the database accepted is the new starting point: changes made
+  // after it are the judge's own, not yet saved.
+  const acceptedSaveId = submissionReceipt ? cloud.sentSaves?.[submissionReceipt.id] : undefined;
+  useEffect(() => {
+    // Only this exact save, never an earlier one of the same score.
+    if (!pinRound || !submissionReceipt?.saveId || acceptedSaveId !== submissionReceipt.saveId) return;
+    startRef.current = {
+      scores: submissionReceipt.scores,
+      worked: submissionReceipt.feedbackWorkedWell || '',
+      improve: submissionReceipt.feedbackCouldImprove || '',
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinRound, acceptedSaveId, submissionReceipt?.saveId]);
+  const conflictChanges = conflict
+    ? myChanges(conflict, activeRound.rubric.criteria, conflict.mine.saveId ? startBySave.current.get(conflict.mine.saveId) : undefined)
+    : null;
+  // Only what the judge changed goes back in; the newer score keeps the rest.
+  const applyMyChanges = () => {
+    if (!conflict || !conflictChanges) return;
+    const next = { ...scores };
+    for (const c of conflictChanges.criteria) {
+      const v = conflict.mine.scores[c.id];
+      if (v === undefined) delete next[c.id];
+      else next[c.id] = v;
+    }
+    setScores(scoresForRubric(activeRound, next).scores);
+    if (conflictChanges.worked) setFeedbackWorked(conflict.mine.feedbackWorkedWell || '');
+    if (conflictChanges.improve) setFeedbackImprove(conflict.mine.feedbackCouldImprove || '');
+    clearConflict(openSubId);
+    markChanged();
+  };
+  const keepSavedScore = () => clearConflict(openSubId);
   // Approved by Steph (Oct 13): a refused score must never look like a success.
   const refused = cloud.enabled && sendState === 'failed';
   const changedSinceSubmit =
     !!submittedScores &&
     activeRound.rubric.criteria.some((c) => (scores[c.id] ?? 0) !== (submittedScores[c.id] ?? 0));
+  // EH Round 1: "Saved" only once the database has accepted the save. A score
+  // loaded from the database (no send from this screen) is already saved.
+  const pinSubmitted = submissionReceipt?.state === 'submitted';
+  const pinBarStatus: { tone: 'ok' | 'wait' | 'bad'; text: string } | null =
+    waiting || sendState === 'sending'
+      ? {
+          tone: 'wait',
+          text: cloud.connected ? 'Saving…' : 'Saving… No connection. It saves by itself when the connection is back.',
+        }
+      : conflict && sendState === 'conflict'
+      ? { tone: 'bad', text: 'Changed on your other device' }
+      : !submissionReceipt
+      ? null
+      : sendState === 'failed'
+      ? { tone: 'bad', text: `Not saved. Contact the TAC team at ${TAC_INBOX}.` }
+      : scoringClosed && !pinSubmitted
+      ? // After the close time a draft is never counted: no green check.
+        { tone: 'wait', text: 'Draft: not submitted' }
+      : {
+          tone: 'ok',
+          text: pinSubmitted ? `Saved: Submitted, ${submissionReceipt.rawTotal}/${maxPossible}` : 'Saved: Draft',
+        };
+
   // MSP-23: what the bottom bar says, right where the judge just tapped.
-  const barStatus: { tone: 'ok' | 'wait' | 'bad'; text: string } | null = !submissionReceipt
+  const barStatus: { tone: 'ok' | 'wait' | 'bad'; text: string } | null = pinRound ? pinBarStatus : !submissionReceipt
     ? null
     : changedSinceSubmit
     ? { tone: 'wait', text: 'Changed. Tap Update Score to send the change.' }
@@ -211,6 +602,61 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const mySubmissions = storageService
     .getAllSubmissions()
     .filter((s) => s.judgeId === currentJudge?.id && s.roundId === activeRound.id);
+  // The thumb stepper (MSP-10): minus, the typed score, plus. Shared by the
+  // full form and the PIN rounds' compact Rubric band.
+  const renderStepper = (criterion: Round['rubric']['criteria'][number], currentScore: number) => (
+        <div className="flex items-center space-x-1.5 bg-tac-ink-950 p-1 rounded-xs border border-tac-ink-700">
+          <button
+            type="button"
+            onClick={() => handleScoreAdjust(criterion.id, -1, criterion.maxPoints)}
+            disabled={currentScore <= 0}
+            className="w-8 h-8 rounded-xs bg-tac-ink-800 hover:bg-tac-ink-700 disabled:opacity-30 disabled:cursor-not-allowed text-white flex items-center justify-center transition-colors active:scale-95"
+            aria-label="Decrease score"
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+
+          <div className="w-12 text-center">
+            {/* Typed entry (MSP-10). Text + numeric keypad rather than type="number",
+                which changes value on scroll-wheel and shows spinners. */}
+            <input
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              value={scores[criterion.id] ?? ''}
+              placeholder="-"
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => handleScoreTyped(criterion.id, e.target.value, criterion.maxPoints)}
+              onKeyDown={(e) => {
+                // Enter (phone "Go") must not submit the whole score sheet
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
+              aria-label={`Score for ${criterion.title}, 0 to ${criterion.maxPoints}`}
+              className="w-full font-display font-black text-base text-tac-gold-400 text-center bg-transparent border-b border-tac-ink-600 hover:border-tac-gold-700 focus:border-tac-gold-500 focus:outline-none rounded-none p-0 leading-tight"
+            />
+            <span className="text-[9px] text-tac-stone-500 uppercase block -mt-0.5">
+              /{criterion.maxPoints}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleScoreAdjust(criterion.id, 1, criterion.maxPoints)}
+            disabled={currentScore >= criterion.maxPoints}
+            className="w-8 h-8 rounded-xs bg-tac-gold-700 hover:bg-tac-gold-600 disabled:opacity-30 disabled:cursor-not-allowed text-tac-ink-900 flex items-center justify-center transition-colors active:scale-95 shadow-tac-xs"
+            aria-label="Increase score"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+  );
+
+  // "X of N scored": submitted scores only (a draft is not scored yet).
+  const myScored = mySubmissions.filter(isSubmittedScore);
+  const notSubmitted = teams.filter((t) => !myScored.some((s) => s.teamId === t.id)).length;
 
   if (!selectedTeam) {
     const noBooth = activeRound.roundType === 'booth' && !!currentJudge && !isFinaleJudge(currentJudge) && !currentJudge.boothAssigned;
@@ -234,7 +680,15 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   }
 
   return (
-    <div className="max-w-xl mx-auto space-y-3.5 pb-20">
+    <div className={`${pinRound ? 'max-w-6xl' : 'max-w-xl'} mx-auto space-y-3.5 pb-20`}>
+      {/* Tab 5, PIN rounds only: the countdown and "X of N scored". */}
+      {countdown && <CountdownBox countdown={countdown} />}
+      {pinRound && (
+        <p aria-label="Teams scored" className="text-center text-sm font-semibold text-tac-stone-200">
+          {myScored.length} of {teams.length} scored
+        </p>
+      )}
+
       {/* Top Bar: Judge Identity Selector & Submissions Pill (MSP-29) */}
       <div className="bg-tac-ink-800 rounded-sm border border-tac-ink-700 p-3 flex flex-wrap items-center justify-between gap-2 shadow-tac-xs">
         {lockedJudgeId === undefined && (
@@ -263,9 +717,18 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         >
           <History className="w-3.5 h-3.5 text-tac-gold-400" />
           <span>
-            My scores ({mySubmissions.length}/{teams.length})
+            My scores ({myScored.length}/{teams.length})
           </span>
         </button>
+        {onSignOut && (
+          <button
+            onClick={onSignOut}
+            className="flex shrink-0 items-center space-x-1 px-2.5 py-1 bg-tac-ink-900 hover:bg-tac-ink-700 text-tac-stone-300 text-xs rounded-xs border border-tac-ink-700 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5 text-tac-gold-400" />
+            <span>Sign out</span>
+          </button>
+        )}
       </div>
 
       {/* History Drawer if open (MSP-24: Low-stakes score correction) */}
@@ -290,7 +753,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
                 <div
                   key={team.id}
                   onClick={() => {
-                    setSelectedTeamId(team.id);
+                    goToTeam(team.id);
                     setViewingHistory(false);
                   }}
                   className={`p-2 rounded-xs border flex items-center justify-between cursor-pointer transition-colors ${
@@ -305,7 +768,11 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
                     </span>
                     <span className="text-[10px] text-tac-stone-400">{team.boothCategory}</span>
                   </div>
-                  {sub ? (
+                  {sub && !isSubmittedScore(sub) ? (
+                    <span className="px-1.5 py-0.5 bg-tac-gold-950 text-tac-gold-300 border border-tac-gold-800 text-[10px] rounded-xs font-semibold">
+                      Draft
+                    </span>
+                  ) : sub ? (
                     <div className="flex items-center space-x-2">
                       <span className="text-xs font-bold text-tac-gold-400">
                         {sub.rawTotal} pts
@@ -359,13 +826,13 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         {/* Horizontal Quick-Select Team Strip with Submission Status */}
         <div className="pt-2 flex items-center justify-start sm:justify-center space-x-1 overflow-x-auto pb-1">
           {teams.map((t, idx) => {
-            const hasScored = mySubmissions.some((s) => s.teamId === t.id);
+            const hasScored = myScored.some((s) => s.teamId === t.id);
             const isSelected = t.id === selectedTeam.id;
 
             return (
               <button
                 key={t.id}
-                onClick={() => setSelectedTeamId(t.id)}
+                onClick={() => goToTeam(t.id)}
                 className={`px-2.5 py-1 text-xs rounded-xs font-semibold whitespace-nowrap transition-colors flex items-center space-x-1 shrink-0 ${
                   isSelected
                     ? 'bg-tac-gold-700 text-tac-ink-900 shadow-tac-xs'
@@ -384,6 +851,8 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
       {/* Scorecard (MSP-22): every criterion and its point range at a glance.
           Tap a row to jump to it. Point definitions stay on each criterion below. */}
+      {/* PIN rounds: the Rubric band below shows every category instead. */}
+      {!pinRound && (
       <nav aria-label="Scorecard" className="bg-tac-ink-900 border border-tac-ink-700 rounded-sm divide-y divide-tac-ink-800">
         {activeRound.rubric.criteria.map((c, i) => {
           const val = scores[c.id];
@@ -408,9 +877,10 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
           );
         })}
       </nav>
+      )}
 
-      {/* Confirmation Receipt Banner (MSP-23) */}
-      {submissionReceipt && (
+      {/* Confirmation Receipt Banner (MSP-23). PIN rounds use the bar below. */}
+      {submissionReceipt && !pinRound && (
         <div
           className={`p-3.5 rounded-sm text-xs space-y-1 shadow-tac-md animate-fade-in border ${
             refused ? 'bg-red-950/90 border-red-600 text-red-200' : 'bg-green-950/90 border-green-700 text-green-200'
@@ -428,7 +898,8 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
               </span>
             </div>
             <span className="text-[10px] text-green-300 font-mono">
-              {new Date(submissionReceipt.updatedAt || submissionReceipt.submittedAt).toLocaleTimeString()}
+              {/* Always Central (the deadline's time zone), labelled CT, wherever the judge is. */}
+              {formatCentral(submissionReceipt.updatedAt || submissionReceipt.submittedAt)}
             </span>
           </div>
           {!refused && (
@@ -451,7 +922,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
               <span className="text-[11px] text-green-300">Ready for the next pitch?</span>
               <button
                 type="button"
-                onClick={() => setSelectedTeamId(nextTeam.id)}
+                onClick={() => goToTeam(nextTeam.id)}
                 className="flex items-center space-x-1.5 px-3 py-1.5 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-bold text-xs rounded-xs shadow-tac-xs transition-colors"
               >
                 <span>Score Next: {nextTeam.name}</span>
@@ -463,8 +934,80 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       )}
 
       {/* Scoring Form with Thumb-Friendly Controls (MSP-10, MSP-12, MSP-22) */}
-      <form onSubmit={handleSubmit} className="space-y-3.5">
-        {activeRound.rubric.criteria.map((criterion, index) => {
+      {/* After the close time (no grace): what is left, and who to ask. */}
+      {scoringClosed && (
+        <p className="text-sm text-tac-stone-300 bg-tac-ink-800 border border-tac-ink-600 rounded-xs px-3 py-2">
+          {notSubmitted === 0 ? (
+            'Scoring is closed. All your scores were submitted. Thank you!'
+          ) : (
+            <>
+              Scoring is closed. {notSubmitted} of your teams {notSubmitted === 1 ? "wasn't" : "weren't"} submitted. Need more
+              time? Contact the TAC team at <TacEmail />.
+            </>
+          )}
+        </p>
+      )}
+      {/* PIN rounds (Steph's Canva layout): a full-width "Rubric" band with
+          the score box for every category, compact enough to be one band on
+          a laptop, and Submit in it. Other rounds keep today's form. */}
+      <form
+        onSubmit={handleSubmit}
+        {...(pinRound ? { 'aria-label': 'Rubric', role: 'region' } : {})}
+        className={pinRound ? 'bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-3 space-y-3' : undefined}
+      >
+        {pinRound && <h2 className="font-display font-bold text-sm text-white">Rubric</h2>}
+        {conflict && (
+          <ConflictBox
+            conflict={conflict}
+            changes={conflictChanges!}
+            maxPossible={maxPossible}
+            onUseMine={applyMyChanges}
+            onKeepSaved={keepSavedScore}
+          />
+        )}
+        {/* Turns off every score box, button and note box at once. */}
+        <fieldset disabled={scoringClosed} aria-label="Scoring form" className="space-y-3.5 min-w-0 border-0 p-0 m-0">
+        {pinRound && (
+          <div
+            data-part="rubric-categories"
+            className="grid gap-2"
+            style={{
+              gridTemplateColumns: wide ? `repeat(${activeRound.rubric.criteria.length}, minmax(0, 1fr))` : 'minmax(0, 1fr)',
+            }}
+          >
+            {activeRound.rubric.criteria.map((criterion, index) => {
+              const currentScore = scores[criterion.id] ?? 0;
+              return (
+                <div
+                  key={criterion.id}
+                  id={`criterion-${criterion.id}`}
+                  className="bg-tac-ink-900 rounded-sm border border-tac-ink-700 p-2.5 space-y-2 min-w-0"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-mono font-bold text-tac-gold-500 block">CATEGORY 0{index + 1}</span>
+                      <h3 className="font-display font-bold text-xs text-tac-stone-100 leading-snug">{criterion.title}</h3>
+                      <span className="text-[10px] text-tac-stone-500">0 to {criterion.maxPoints}</span>
+                    </div>
+                  </div>
+                  {renderStepper(criterion, currentScore)}
+                  {entryNotes[criterion.id] && (
+                    <p role="alert" className="text-xs font-semibold text-red-300">
+                      {entryNotes[criterion.id]}
+                    </p>
+                  )}
+                  {/* The rubric guidance, a tap away so the band stays compact. */}
+                  <details className="text-xs text-tac-stone-300">
+                    <summary className="cursor-pointer text-[11px] text-tac-gold-400">What to listen for</summary>
+                    <p className="italic leading-relaxed mt-1">{criterion.description}</p>
+                    <JudgeBandStrip bands={criterion.scaleAnchors} score={currentScore} />
+                  </details>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {!pinRound && activeRound.rubric.criteria.map((criterion, index) => {
           const currentScore = scores[criterion.id] ?? 0;
 
           // Quick preset buttons (e.g. 10, 8, 6, 4, 2 for a 10-point scale)
@@ -493,54 +1036,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
                   </h3>
                 </div>
 
-                {/* Tactile Thumb Stepper Controls (MSP-10: supports >10 pts) */}
-                <div className="flex items-center space-x-1.5 bg-tac-ink-950 p-1 rounded-xs border border-tac-ink-700">
-                  <button
-                    type="button"
-                    onClick={() => handleScoreAdjust(criterion.id, -1, criterion.maxPoints)}
-                    disabled={currentScore <= 0}
-                    className="w-8 h-8 rounded-xs bg-tac-ink-800 hover:bg-tac-ink-700 disabled:opacity-30 disabled:cursor-not-allowed text-white flex items-center justify-center transition-colors active:scale-95"
-                    aria-label="Decrease score"
-                  >
-                    <Minus className="w-4 h-4" />
-                  </button>
-
-                  <div className="w-12 text-center">
-                    {/* Typed entry (MSP-10). Text + numeric keypad rather than type="number",
-                        which changes value on scroll-wheel and shows spinners. */}
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      value={scores[criterion.id] ?? ''}
-                      placeholder="-"
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => handleScoreTyped(criterion.id, e.target.value, criterion.maxPoints)}
-                      onKeyDown={(e) => {
-                        // Enter (phone "Go") must not submit the whole score sheet
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      aria-label={`Score for ${criterion.title}, 0 to ${criterion.maxPoints}`}
-                      className="w-full font-display font-black text-base text-tac-gold-400 text-center bg-transparent border-b border-tac-ink-600 hover:border-tac-gold-700 focus:border-tac-gold-500 focus:outline-none rounded-none p-0 leading-tight"
-                    />
-                    <span className="text-[9px] text-tac-stone-500 uppercase block -mt-0.5">
-                      /{criterion.maxPoints}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleScoreAdjust(criterion.id, 1, criterion.maxPoints)}
-                    disabled={currentScore >= criterion.maxPoints}
-                    className="w-8 h-8 rounded-xs bg-tac-gold-700 hover:bg-tac-gold-600 disabled:opacity-30 disabled:cursor-not-allowed text-tac-ink-900 flex items-center justify-center transition-colors active:scale-95 shadow-tac-xs"
-                    aria-label="Increase score"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </div>
+                {renderStepper(criterion, currentScore)}
               </div>
 
               {entryNotes[criterion.id] && (
@@ -583,8 +1079,12 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         })}
 
         {/* Constructive Founder Feedback Section */}
-        <div className="bg-tac-ink-900 rounded-sm border border-tac-ink-700 p-4 space-y-3">
-          <div className="flex items-center space-x-1.5 text-xs text-tac-gold-400 font-semibold">
+        <div
+          className={`bg-tac-ink-900 rounded-sm border border-tac-ink-700 ${
+            wide ? 'p-3 grid grid-cols-2 gap-x-3 gap-y-2' : 'p-4 space-y-3'
+          }`}
+        >
+          <div className={`flex items-center space-x-1.5 text-xs text-tac-gold-400 font-semibold ${wide ? 'col-span-2' : ''}`}>
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Feedback for the founders (optional)</span>
           </div>
@@ -596,7 +1096,10 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
             <input
               type="text"
               value={feedbackWorked}
-              onChange={(e) => setFeedbackWorked(e.target.value)}
+              onChange={(e) => {
+                setFeedbackWorked(e.target.value);
+                markChanged();
+              }}
               placeholder="Specific strength, persuasive market data, confident delivery..."
               className="w-full bg-tac-ink-950 border border-tac-ink-700 rounded-xs px-3 py-2 text-xs text-white focus:outline-none focus:border-tac-gold-700"
             />
@@ -609,15 +1112,21 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
             <input
               type="text"
               value={feedbackImprove}
-              onChange={(e) => setFeedbackImprove(e.target.value)}
+              onChange={(e) => {
+                setFeedbackImprove(e.target.value);
+                markChanged();
+              }}
               placeholder="Competitive differentiation, clearer customer persona, traction..."
               className="w-full bg-tac-ink-950 border border-tac-ink-700 rounded-xs px-3 py-2 text-xs text-white focus:outline-none focus:border-tac-gold-700"
             />
           </div>
         </div>
+        </fieldset>
 
-        {/* Sticky Mobile Submit Bar with Next Team Action (MSP-23, MSP-24) */}
-        <div className="sticky bottom-2 z-40 bg-tac-ink-950 border-2 border-tac-gold-700/80 rounded-sm shadow-tac-lg">
+        {/* Sticky Mobile Submit Bar with Next Team Action (MSP-23, MSP-24).
+            Outside the turned-off area so "Next" still opens the next team
+            after the close time; Submit is turned off on its own. */}
+        <div className="!mt-3.5 sticky bottom-2 z-40 bg-tac-ink-950 border-2 border-tac-gold-700/80 rounded-sm shadow-tac-lg">
           {barStatus && (
             <div
               role="status"
@@ -637,7 +1146,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
               {barStatus.tone === 'ok' && nextTeam && (
                 <button
                   type="button"
-                  onClick={() => setSelectedTeamId(nextTeam.id)}
+                  onClick={() => goToTeam(nextTeam.id)}
                   className="shrink-0 flex items-center gap-1 text-tac-gold-300 hover:text-white underline underline-offset-2"
                 >
                   Next: {nextTeam.name.split(' ')[0]}
@@ -645,6 +1154,19 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
                 </button>
               )}
             </div>
+          )}
+          {pinRound && otherBackToDraft && !backToDraft && (
+            <div role="alert" className="px-3.5 py-2 text-xs font-semibold border-b bg-tac-gold-950 text-tac-gold-200 border-tac-gold-800">
+              Back to draft on your other device: submit again when it's ready.
+            </div>
+          )}
+          {pinRound && backToDraft && (
+            <div role="alert" className="px-3.5 py-2 text-xs font-semibold border-b bg-tac-gold-950 text-tac-gold-200 border-tac-gold-800">
+              Back to draft: fill in every category and submit again.
+            </div>
+          )}
+          {pinRound && !scoringClosed && (
+            <p className="px-3.5 pt-2 text-[11px] text-tac-stone-400">Wait for "Saved" before switching devices.</p>
           )}
           {formError && (
             <div role="alert" className="px-3.5 py-2 text-xs font-semibold border-b bg-red-950 text-red-200 border-red-700 flex items-center gap-1.5">
@@ -669,14 +1191,20 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
           <button
             type="submit"
-            className="flex items-center space-x-2 px-6 py-3 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-display font-bold text-xs uppercase tracking-wider rounded-xs shadow-tac-md transition-all active:scale-95"
+            disabled={scoringClosed || (pinRound && pinSubmitted)}
+            className="disabled:opacity-60 disabled:cursor-default flex items-center space-x-2 px-6 py-3 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-display font-bold text-xs uppercase tracking-wider rounded-xs shadow-tac-md transition-all active:scale-95"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>{isEditing ? 'Update Score' : 'Submit Score'}</span>
+            <span>{pinRound ? (pinSubmitted ? 'Submitted' : 'Submit Score') : isEditing ? 'Update Score' : 'Submit Score'}</span>
           </button>
           </div>
         </div>
       </form>
+
+      {/* Tab 4: the pitch video and the written summary, below the band. */}
+      {pinRound && pitch && selectedTeam && (
+        <PitchPanels teamName={selectedTeam.name} entry={pitch.entries[selectedTeam.id]} sections={pitch.sections} wide={wide} />
+      )}
     </div>
   );
 };

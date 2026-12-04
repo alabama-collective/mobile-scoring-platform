@@ -5,11 +5,13 @@ import {
   Criterion,
   Judge,
   JudgeScoreSubmission,
+  ScoreBase,
   Team,
   TeamScoreSummary,
 } from '../types';
 import { INITIAL_COMPETITION, BUILT_IN_TEMPLATES } from '../data/seedData';
 import { computeTeamSummaries } from './scoring';
+import { nextVersion, scoresForRubric } from './judgeScores';
 import { isInRegion } from './regions';
 import { boothStandings, finaleRound, missingScores, teamHasRoundScores } from './finalists';
 
@@ -52,6 +54,17 @@ class StorageService {
 
   applyRemoteSubmissions(subs: JudgeScoreSubmission[]): void {
     this.writeLocal(STORAGE_KEYS.SUBMISSIONS, subs);
+    this.notifyChanged();
+  }
+
+  // EH Round 1: when a judge signs out, their PIN-round scores leave this
+  // phone's copy, so the next person on the phone cannot see them.
+  removeRoundSubmissions(roundIds: string[]): void {
+    if (!roundIds.length) return;
+    this.writeLocal(
+      STORAGE_KEYS.SUBMISSIONS,
+      this.getAllSubmissions().filter((s) => !roundIds.includes(s.roundId))
+    );
     this.notifyChanged();
   }
 
@@ -342,10 +355,19 @@ class StorageService {
   }
 
   // MSP-23: Save score submission
+  // PIN rounds pass `base`: the saved version on the judge's form, which may be
+  // older than this device's local copy (the other device's newer save). The
+  // save starts from it, so the database can refuse it if it is out of date.
   submitJudgeScore(
-    payload: Omit<JudgeScoreSubmission, 'id' | 'submittedAt' | 'rawTotal'>
+    payload: Omit<JudgeScoreSubmission, 'id' | 'submittedAt' | 'rawTotal' | 'version' | 'saveId' | 'basedOn'>,
+    opts: { base?: ScoreBase | null } = {}
   ): JudgeScoreSubmission {
     const subs = this.getAllSubmissions();
+    // EH Round 1, PIN rounds (they pass a state): only the rubric's categories
+    // are saved, so the database's rubric check never refuses a category
+    // staff have since removed. Other rounds save exactly as before.
+    const round = payload.state ? this.getCompetition().rounds.find((r) => r.id === payload.roundId) : undefined;
+    if (round) payload = { ...payload, scores: scoresForRubric(round, payload.scores).scores };
     const rawTotal = Object.values(payload.scores).reduce((acc, val) => acc + (val || 0), 0);
 
     // Check if an existing submission exists for this judge + team + round
@@ -357,6 +379,12 @@ class StorageService {
     );
 
     const now = new Date().toISOString();
+    const existing = existingIndex >= 0 ? subs[existingIndex] : undefined;
+    // PIN rounds: from the form's version. Any other save to a score that has
+    // a version (a staff correction): from the local copy, so a judge's
+    // out-of-date save can't replace it. Otherwise no version, as before.
+    const versionFields =
+      'base' in opts ? nextVersion(opts.base) : existing?.saveId ? nextVersion(existing) : {};
 
     if (existingIndex >= 0) {
       // Update existing (MSP-24)
@@ -367,6 +395,9 @@ class StorageService {
         feedbackWorkedWell: payload.feedbackWorkedWell,
         feedbackCouldImprove: payload.feedbackCouldImprove,
         updatedAt: now,
+        // PIN rounds only: draft or submitted. Other rounds never set it.
+        ...(payload.state ? { state: payload.state } : {}),
+        ...versionFields,
       };
       subs[existingIndex] = updated;
       this.saveSubmissions(subs);
@@ -379,6 +410,7 @@ class StorageService {
       id: submissionId(payload.roundId, payload.teamId, payload.judgeId),
       rawTotal,
       submittedAt: now,
+      ...versionFields,
     };
 
     subs.push(newSubmission);
@@ -406,6 +438,8 @@ class StorageService {
       scores: newScores,
       rawTotal,
       updatedAt: new Date().toISOString(),
+      // A correction to a versioned (PIN-round) score is a new version.
+      ...(current.saveId ? nextVersion(current) : {}),
     };
 
     subs[index] = updated;
