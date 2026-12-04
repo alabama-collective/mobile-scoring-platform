@@ -10,15 +10,50 @@
 //   order, so adding, renaming or reordering one needs no code change.
 // - "Check (auto)" and "Notes (staff only, not uploaded)" are never read.
 // - Every problem is listed, and nothing is saved unless the sheet is clean.
-import type { Competition, Judge, Team } from '../types';
+import type { Competition, Criterion, Judge, Rubric, Team } from '../types';
 import { columnKey, findTab, key, type Rows } from './bulkUpload';
+import { rubricLimitsFor } from './judgeScores';
 import { readYoutubeLink, youtubeId } from './pitchVideo';
+import { defaultBands } from './scoringBands';
 
 export const EH_GROUP = 'Round 1';
 // The upload sets the competition's title and Round 1's name, so no screen
 // keeps the previous event's names (the reset keeps them).
 export const EH_TITLE = 'Entrepreneurship Hackathon 2026-2027';
 export const EH_ROUND1_NAME = 'Round 1';
+// The header's date and location lines (the competition's date and location).
+export const EH_DATE = 'Round 1 judging: Wednesday, December 16, 2026 to Tuesday, January 5, 2027';
+export const EH_LOCATION = 'Virtual';
+// Round 2 keeps its categories; only the names change.
+export const EH_ROUND2_NAME = 'Round 2 - Top 10 Live Pitches';
+export const EH_ROUND2_RUBRIC_NAME = 'Top 10 Live Pitches Rubric';
+
+// The EH Round 1 rubric, 100 points. Each category's point definitions are
+// the official five bands split evenly over its points (25: 21-25 ... 1-5);
+// staff can reword them in Point Definitions.
+const ehCriterion = (id: string, title: string, maxPoints: number, description: string): Criterion => ({
+  id,
+  title,
+  description,
+  maxPoints,
+  scaleAnchors: defaultBands(maxPoints),
+});
+export const EH_ROUND1_RUBRIC: Rubric = {
+  id: 'rubric-eh-round1',
+  name: 'EH Round 1 Rubric (100 Points Total)',
+  criteria: [
+    ehCriterion('eh-impact', 'Impact & Feasibility', 25,
+      'Defines a clear Alabama challenge and who it affects. Explains measurable impact, practical application, and sustainability.'),
+    ehCriterion('eh-innovation', 'Innovation & Use of AI', 20,
+      'Uses AI in an original way to solve a real problem, with clear safeguards for fairness, privacy, transparency, and accountability.'),
+    ehCriterion('eh-venture', 'Venture Readiness & Sustainability', 15,
+      'Shows how the idea could be implemented, including partnerships, funding, and next steps.'),
+    ehCriterion('eh-app', 'App Functionality', 15,
+      'Clearly explains how the app would work, its core features, and the user experience. Includes visuals such as wireframes or mockups.'),
+    ehCriterion('eh-design', 'Design, Creativity & Presentation', 25,
+      'Concept and visuals are clear and engaging. The team presents with confidence and professionalism.'),
+  ],
+};
 export const MAX_TEAM_BYTES = 900 * 1024;
 
 export interface Round1Section {
@@ -331,9 +366,18 @@ export const ehUploadWrites = (comp: Competition, plan: EhUploadPlan): EhUploadW
     competition: {
       ...comp,
       name: EH_TITLE,
-      rounds: comp.rounds.map((r) =>
-        r.id === round1.id ? { ...r, name: EH_ROUND1_NAME, boothCategories: [EH_GROUP], boothDetails: {} } : r
-      ),
+      date: EH_DATE,
+      location: EH_LOCATION,
+      rounds: comp.rounds.map((r) => {
+        if (r.id === round1.id) {
+          return { ...r, name: EH_ROUND1_NAME, rubric: EH_ROUND1_RUBRIC, boothCategories: [EH_GROUP], boothDetails: {} };
+        }
+        if (r.roundType === 'finale') {
+          const points = r.rubric.criteria.reduce((a, c) => a + c.maxPoints, 0);
+          return { ...r, name: EH_ROUND2_NAME, rubric: { ...r.rubric, name: `${EH_ROUND2_RUBRIC_NAME} (${points} Points Total)` } };
+        }
+        return r;
+      }),
       teams,
       judges: [...comp.judges.filter((j) => j.roster === 'finale'), ...judges],
     },
@@ -343,5 +387,23 @@ export const ehUploadWrites = (comp: Competition, plan: EhUploadPlan): EhUploadW
     entriesPrivate: plan.teams.map((t) => ({ id: t.id, data: { college: t.college, teamSize: t.teamSize } })),
     judgeRecords: plan.judges.map((j) => ({ id: j.id, data: { pin: j.pin, name: j.name } })),
     emails: Object.fromEntries(plan.judges.flatMap((j) => (j.email ? [[j.id, j.email]] : []))),
+  };
+};
+
+// Exactly the fields scripts/upload.ts updates on the competition record.
+// Everything else there (the finale timer, PIN rounds, other rounds' rubric
+// copies) is left alone. The rubric copy is what the database checks every
+// Round 1 score against, so it must match the new rubric.
+export const ehCompetitionUpdate = (w: EhUploadWrites): Record<string, unknown> => {
+  const round1 = w.competition.rounds.find((r) => r.id === w.round1Id)!;
+  return {
+    'competition.name': w.competition.name,
+    'competition.date': w.competition.date,
+    'competition.location': w.competition.location,
+    'competition.rounds': w.competition.rounds,
+    'competition.teams': w.competition.teams,
+    'competition.judges': w.competition.judges,
+    round1Sections: w.round1Sections,
+    [`rubricLimits.${w.round1Id}`]: rubricLimitsFor(round1),
   };
 };

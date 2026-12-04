@@ -524,7 +524,7 @@ export const App: React.FC = () => {
             <button
               onClick={handleResetDefaults}
               className="flex items-center space-x-1 px-3 py-1.5 bg-tac-ink-900 hover:bg-tac-ink-700 text-tac-stone-400 hover:text-tac-stone-200 text-xs rounded-xs border border-tac-ink-700 transition-colors"
-              title="Reset all data to official Topgolf Birmingham defaults"
+              title="Reset to the sample data"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset Defaults</span>

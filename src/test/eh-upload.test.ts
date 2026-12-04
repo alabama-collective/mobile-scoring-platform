@@ -5,9 +5,11 @@ import { buildXlsx, type FixtureSheet } from '../../scripts/xlsxWrite';
 import { CHALLENGES, PRACTICE_SHEET_PATH, SAMPLE_VIDEO, TEAMS_HEADER, ehPracticeTabs } from '../../scripts/ehPracticeSheet';
 import {
   EH_GROUP,
+  EH_ROUND1_RUBRIC,
   EH_TITLE,
   MAX_TEAM_BYTES,
   checkVideos,
+  ehCompetitionUpdate,
   ehUploadWrites,
   isEhSheet,
   oembedUrlFor,
@@ -17,6 +19,8 @@ import {
 import { planUpload } from '../services/bulkUpload';
 import { youtubeId } from '../services/pitchVideo';
 import { INITIAL_COMPETITION } from '../data/seedData';
+import { bandIssues } from '../services/scoringBands';
+import { rubricLimitsFor } from '../services/judgeScores';
 
 // EH Round 1 practice sheet and bulk upload (docs/eh-round1-data-design.md,
 // "Teams and written sections"). Made-up data only: Team Example 1 to 3,
@@ -167,10 +171,100 @@ describe("The upload sets the hackathon's names", () => {
     expect(w.competition.name).toBe('Entrepreneurship Hackathon 2026-2027');
   });
 
-  it('Round 1 is called "Round 1"; the finale keeps its name', () => {
+  it('Round 1 is called "Round 1"', () => {
     expect(w.competition.rounds.find((r) => r.id === w.round1Id)!.name).toBe('Round 1');
-    const finale = (c: typeof before) => c.rounds.find((r) => r.roundType === 'finale')!.name;
-    expect(finale(w.competition)).toBe(finale(before));
+  });
+
+  it('Round 2 is "Round 2 - Top 10 Live Pitches", and keeps its categories', () => {
+    const finale = (c: typeof before) => c.rounds.find((r) => r.roundType === 'finale')!;
+    expect(finale(w.competition).name).toBe('Round 2 - Top 10 Live Pitches');
+    expect(finale(w.competition).rubric.name).toBe('Top 10 Live Pitches Rubric (50 Points Total)');
+    expect(finale(w.competition).rubric.criteria).toEqual(finale(before).rubric.criteria);
+  });
+
+  it('the header shows the Round 1 judging dates and "Virtual"', () => {
+    expect(w.competition.date).toBe('Round 1 judging: Wednesday, December 16, 2026 to Tuesday, January 5, 2027');
+    expect(w.competition.location).toBe('Virtual');
+  });
+});
+
+describe('What the upload script saves on the competition record', () => {
+  const plan = planEhUpload(practiceFile(), 1);
+  const w = ehUploadWrites({ ...INITIAL_COMPETITION, name: 'Old', date: 'Old date', location: 'Old place' }, plan);
+  const saved = ehCompetitionUpdate(w);
+
+  it('saves the title, date and place, not only rounds, teams and judges', () => {
+    expect(saved['competition.name']).toBe(EH_TITLE);
+    expect(saved['competition.date']).toBe(w.competition.date);
+    expect(saved['competition.location']).toBe('Virtual');
+    expect(saved['competition.rounds']).toBe(w.competition.rounds);
+    expect(saved['competition.teams']).toBe(w.competition.teams);
+    expect(saved['competition.judges']).toBe(w.competition.judges);
+    expect(saved.round1Sections).toBe(w.round1Sections);
+  });
+
+  it("saves the rubric copy the database checks Round 1 scores against", () => {
+    const round1 = w.competition.rounds.find((r) => r.id === w.round1Id)!;
+    expect(saved[`rubricLimits.${w.round1Id}`]).toEqual(rubricLimitsFor(round1));
+  });
+
+  it('saves nothing else (the finale timer and PIN rounds are left alone)', () => {
+    expect(Object.keys(saved).sort()).toEqual(
+      [
+        'competition.date',
+        'competition.judges',
+        'competition.location',
+        'competition.name',
+        'competition.rounds',
+        'competition.teams',
+        'round1Sections',
+        `rubricLimits.${w.round1Id}`,
+      ].sort()
+    );
+  });
+});
+
+describe('The EH Round 1 rubric (100 points)', () => {
+  const plan = planEhUpload(practiceFile(), 1);
+  const w = ehUploadWrites(INITIAL_COMPETITION, plan);
+  const rubric = w.competition.rounds.find((r) => r.id === w.round1Id)!.rubric;
+
+  it('Round 1 gets the five EH categories, 100 points in all', () => {
+    expect(rubric).toBe(EH_ROUND1_RUBRIC);
+    expect(rubric.name).toBe('EH Round 1 Rubric (100 Points Total)');
+    expect(rubric.criteria.map((c) => [c.id, c.title, c.maxPoints])).toEqual([
+      ['eh-impact', 'Impact & Feasibility', 25],
+      ['eh-innovation', 'Innovation & Use of AI', 20],
+      ['eh-venture', 'Venture Readiness & Sustainability', 15],
+      ['eh-app', 'App Functionality', 15],
+      ['eh-design', 'Design, Creativity & Presentation', 25],
+    ]);
+    expect(rubric.criteria.reduce((a, c) => a + c.maxPoints, 0)).toBe(100);
+  });
+
+  it('each category says what judges look for, word for word', () => {
+    expect(rubric.criteria.map((c) => c.description)).toEqual([
+      'Defines a clear Alabama challenge and who it affects. Explains measurable impact, practical application, and sustainability.',
+      'Uses AI in an original way to solve a real problem, with clear safeguards for fairness, privacy, transparency, and accountability.',
+      'Shows how the idea could be implemented, including partnerships, funding, and next steps.',
+      'Clearly explains how the app would work, its core features, and the user experience. Includes visuals such as wireframes or mockups.',
+      'Concept and visuals are clear and engaging. The team presents with confidence and professionalism.',
+    ]);
+  });
+
+  it('every category has five point definitions that cover each score once', () => {
+    for (const c of rubric.criteria) {
+      expect(c.scaleAnchors!.map((b) => b.label)).toEqual(['Exceptional', 'Strong', 'Developing', 'Unclear', 'Not Addressed']);
+      expect(bandIssues(c.scaleAnchors!, c.maxPoints)).toEqual([]);
+    }
+    const ranges = (max: number) => rubric.criteria.find((c) => c.maxPoints === max)!.scaleAnchors!.map((b) => b.range);
+    expect(ranges(25)).toEqual(['21–25', '16–20', '11–15', '6–10', '1–5']);
+    expect(ranges(20)).toEqual(['17–20', '13–16', '9–12', '5–8', '1–4']);
+    expect(ranges(15)).toEqual(['13–15', '10–12', '7–9', '4–6', '1–3']);
+  });
+
+  it('the database can check it (8 categories or fewer)', () => {
+    expect(rubricLimitsFor({ ...w.competition.rounds[0], rubric })!.max.slice(0, 5)).toEqual([25, 20, 15, 15, 25]);
   });
 });
 

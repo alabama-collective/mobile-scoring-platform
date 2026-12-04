@@ -45,7 +45,7 @@ import {
 } from 'firebase/firestore';
 import { COMPETITION_DOC_ID, STAFF_EMAIL, firebaseConfig } from '../src/config/firebase';
 import { applyUpload, planUpload } from '../src/services/bulkUpload';
-import { checkVideos, ehUploadWrites, isEhSheet, planEhUpload } from '../src/services/ehUpload';
+import { EH_ROUND1_RUBRIC, checkVideos, ehCompetitionUpdate, ehUploadWrites, isEhSheet, planEhUpload } from '../src/services/ehUpload';
 import { boothList, isFinaleJudge } from '../src/services/booths';
 import type { Competition } from '../src/types';
 import { readXlsx } from './xlsx';
@@ -341,13 +341,9 @@ const uploadEh = async (book: Record<string, string[][]>, opts: { emulator: bool
       {
         ref: compRef,
         update: true,
-        data: {
-          'competition.rounds': w.competition.rounds,
-          'competition.teams': w.competition.teams,
-          'competition.judges': w.competition.judges,
-          round1Sections: w.round1Sections,
-          updatedAt: now,
-        },
+        // The title, date, place, rounds (with the EH rubric), teams, judges,
+        // sections and the rubric copy the database checks scores against.
+        data: { ...ehCompetitionUpdate(w), updatedAt: now },
       },
     ]);
 
@@ -364,13 +360,16 @@ const uploadEh = async (book: Record<string, string[][]>, opts: { emulator: bool
       privates !== plan.teams.length ||
       afterJudges !== plan.judges.length ||
       pins !== plan.judges.length ||
-      (after.round1Sections ?? []).length !== plan.sections.length
+      (after.round1Sections ?? []).length !== plan.sections.length ||
+      afterComp.name !== w.competition.name ||
+      afterComp.rounds.find((r) => r.id === w.round1Id)?.rubric.criteria.length !== EH_ROUND1_RUBRIC.criteria.length
     )
       fail('the app does not show everything from the sheet. Run the reset, then this again, or ask for help.');
     console.log(
       `\nUploaded. The app now has ${plan.teams.length} teams with ${plan.sections.length} written sections, and ` +
         `${plan.judges.length} Round 1 judges with their PINs.`
     );
+    console.log(`Title: ${afterComp.name}. Round 1 rubric: ${EH_ROUND1_RUBRIC.name}.`);
     console.log('Next, on the admin page: turn on PIN sign-in for Round 1, and set the close time.');
   } finally {
     await signOut(auth).catch(() => undefined);

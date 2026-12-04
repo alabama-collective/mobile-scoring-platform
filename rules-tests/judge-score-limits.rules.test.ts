@@ -23,6 +23,9 @@ import {
 } from '@firebase/rules-unit-testing';
 import { Timestamp, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { withVersion } from './versionedSave';
+import { EH_ROUND1_RUBRIC } from '../src/services/ehUpload';
+import { rubricLimitsFor } from '../src/services/judgeScores';
+import type { Round } from '../src/types';
 
 const COMP = 'competitions/main';
 const PIN_ROUND = 'round-1';
@@ -151,6 +154,26 @@ describe('PIN round score rules', () => {
     await env.clearFirestore();
     await seed({ closeAtMs: null });
     await assertSucceeds(save(phoneA(), score()));
+  });
+});
+
+describe('The EH Round 1 rubric (25, 20, 15, 15 and 25 points)', () => {
+  // The rubric copy the EH upload saves (ehCompetitionUpdate).
+  const ehCopy = rubricLimitsFor({ rubric: EH_ROUND1_RUBRIC } as Round)!;
+  const full = { 'eh-impact': 25, 'eh-innovation': 20, 'eh-venture': 15, 'eh-app': 15, 'eh-design': 25 };
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), COMP), { [`rubricLimits.${PIN_ROUND}`]: ehCopy });
+    });
+  });
+
+  it('9. full marks (100) are accepted; 26 in a 25-point category is refused', async () => {
+    await assertSucceeds(save(phoneA(), score({ scores: full, rawTotal: 100 })));
+    await assertFails(save(phoneA(), score({ scores: { ...full, 'eh-impact': 26 }, rawTotal: 101 })));
+    await assertFails(save(phoneA(), score({ scores: { ...full, 'eh-innovation': 21 }, rawTotal: 101 })));
+    await assertFails(save(phoneA(), score({ scores: { ...full, 'eh-app': 16 }, rawTotal: 101 })));
+    // A total that doesn't add up is still refused.
+    await assertFails(save(phoneA(), score({ scores: full, rawTotal: 99 })));
   });
 });
 
