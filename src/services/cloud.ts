@@ -59,7 +59,7 @@ import { INITIAL_COMPETITION } from '../data/seedData';
 import type { Competition, JudgeScoreSubmission, Round } from '../types';
 import { applyFinaleTimer, setFinaleTimerSender, type FinaleTimer } from './finaleTimer';
 import { normalizeEmail, type StatusMark, type ViewerScope } from './floorStatus';
-import { isOfflineError, isRefusedError, isValidPin, runPinSignIn, type PinSignInResult } from './judgePins';
+import { isRefusedError, isValidPin, runPinSignIn, type PinSignInResult } from './judgePins';
 import {
   devicesByJudge,
   dropAfterStaffSignOut,
@@ -632,6 +632,53 @@ const watchDeadline = (session: JudgeSession | null | undefined) => {
   );
 };
 
+// EH Round 1: a judge's phone watches its own PIN session, so it stays
+// signed in after a refresh and knows when sign-out has finished.
+let stopSessionWatch: Unsubscribe | null = null;
+let sessionWatchBroken = false;
+const watchSession = (uid: string) => {
+  stopSessionWatch?.();
+  sessionWatchBroken = false;
+  stopSessionWatch = onSnapshot(
+    judgeSessionRef(uid),
+    (snap) => {
+      const d = snap.data();
+      const session = snap.exists() && d ? { judgeId: String(d.judgeId), roundId: String(d.roundId) } : null;
+      // The database stamped this session as this phone's sign-in was
+      // accepted: measure the phone's clock against it.
+      const started = d?.startedAt as Timestamp | undefined;
+      if (signInAcceptedAt !== null && started?.toMillis && !snap.metadata.hasPendingWrites) {
+        noteClock(started.toMillis(), signInAcceptedAt);
+        signInAcceptedAt = null;
+      }
+      // Start reading this judge's scores before the session is announced
+      // (which opens the scoring screen).
+      // A session that was there and is now gone, without this device
+      // signing out: staff removed it.
+      const staffRemoved = removedByStaff({
+        hadSession: !!state.judgeSession,
+        hasSession: !!session,
+        selfSignOut,
+        pendingWrite: snap.metadata.hasPendingWrites,
+      });
+      if (!session) selfSignOut = false;
+      if (staffRemoved) onSignedOutByStaff();
+      refreshJudgeScores(session);
+      watchDeadline(session);
+      setState({ judgeSession: session, ...(session ? { signedOutByStaff: false } : {}) });
+    },
+    () => {
+      // The watch has stopped (for example a suspended tab that lost
+      // its connection). The sign-in may still be on the database:
+      // the next PIN sign-in clears it and starts the watch again.
+      sessionWatchBroken = true;
+      refreshJudgeScores(null);
+      watchDeadline(null);
+      setState({ judgeSession: null });
+    }
+  );
+};
+
 const listen = (u: User) => {
   unsubs.forEach((f) => f());
   unsubs = [];
@@ -688,46 +735,14 @@ const listen = (u: User) => {
     )
   );
 
-  // EH Round 1: a judge's phone watches its own PIN session, so it stays
-  // signed in after a refresh and knows when sign-out has finished.
+  // EH Round 1: a judge's phone watches its own PIN session (watchSession).
   if (!staff && !viewer) {
     setState({ judgeSession: undefined });
-    unsubs.push(
-      onSnapshot(
-        judgeSessionRef(u.uid),
-        (snap) => {
-          const d = snap.data();
-          const session = snap.exists() && d ? { judgeId: String(d.judgeId), roundId: String(d.roundId) } : null;
-          // The database stamped this session as this phone's sign-in was
-          // accepted: measure the phone's clock against it.
-          const started = d?.startedAt as Timestamp | undefined;
-          if (signInAcceptedAt !== null && started?.toMillis && !snap.metadata.hasPendingWrites) {
-            noteClock(started.toMillis(), signInAcceptedAt);
-            signInAcceptedAt = null;
-          }
-          // Start reading this judge's scores before the session is announced
-          // (which opens the scoring screen).
-          // A session that was there and is now gone, without this device
-          // signing out: staff removed it.
-          const staffRemoved = removedByStaff({
-            hadSession: !!state.judgeSession,
-            hasSession: !!session,
-            selfSignOut,
-            pendingWrite: snap.metadata.hasPendingWrites,
-          });
-          if (!session) selfSignOut = false;
-          if (staffRemoved) onSignedOutByStaff();
-          refreshJudgeScores(session);
-          watchDeadline(session);
-          setState({ judgeSession: session, ...(session ? { signedOutByStaff: false } : {}) });
-        },
-        () => {
-          refreshJudgeScores(null);
-          watchDeadline(null);
-          setState({ judgeSession: null });
-        }
-      )
-    );
+    watchSession(u.uid);
+    unsubs.push(() => {
+      stopSessionWatch?.();
+      stopSessionWatch = null;
+    });
   } else {
     setState({ judgeSession: null });
   }
@@ -1185,19 +1200,19 @@ export const judgePinSignIn = async (judgeId: string, roundId: string, pin: stri
   if (!db || !user || !isValidPin(pin)) return 'error';
   const uid = user.uid;
   const isJudgeDevice = user.isAnonymous && !state.isStaff;
-  try {
-    // The reset in step 2 needs this phone to have no session yet.
-    if (isJudgeDevice && state.judgeSession) {
-      selfSignOut = true;
-      await deleteDoc(judgeSessionRef(uid));
-    }
-  } catch (e) {
-    if (isOfflineError(e)) return 'offline';
-    setState({ error: plainMessage(e) });
-    return 'error';
-  }
-  return runPinSignIn({
+  const result = await runPinSignIn({
     isJudgeDevice,
+    // The reset in step 2 needs this phone to have no session yet. Cleared
+    // every time, not only when this phone knows of one: a phone that lost
+    // track of its sign-in (the database kept it) was refused the correct PIN.
+    // Only this phone's own record (judgeSessions/{its own ID}); the rules
+    // refuse any other. A transaction, so with no signal it fails at once.
+    clearOwnSession: async () => {
+      if (state.judgeSession) selfSignOut = true;
+      await runTransaction(db!, async (t) => {
+        t.delete(judgeSessionRef(uid));
+      });
+    },
     saveTry: (n) =>
       runTransaction(db!, async (t) => {
         t.set(pinAttemptRef(judgeId), { count: n, guess: String(pin), uid, at: serverTimestamp() });
@@ -1211,6 +1226,10 @@ export const judgePinSignIn = async (judgeId: string, roundId: string, pin: stri
     },
     onError: (e) => setState({ error: plainMessage(e) }),
   });
+  // Signed in, but this phone's watch on its sign-in had stopped: start it
+  // again, so the scoring screen opens without a refresh.
+  if (result === 'ok' && sessionWatchBroken && user) watchSession(user.uid);
+  return result;
 };
 
 // Signing out deletes this phone's session. The judge returns to the name list.
