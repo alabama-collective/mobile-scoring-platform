@@ -34,6 +34,7 @@ vi.mock('../services/cloud', () => ({
 }));
 
 import App from '../App';
+import { LiveSubmissionBoard } from '../components/LiveSubmissionBoard';
 
 const staffCloud = (pinRounds: Record<string, boolean>): CloudState => ({
   enabled: true,
@@ -111,5 +112,47 @@ describe('Staff page sections that only Magic City Classic uses', () => {
     const saved = storageService.getCompetition().teams.find((t) => t.id === team.id)!;
     expect(saved.name).toBe('Team Example Renamed');
     expect(saved.school).toBe(team.school);
+  });
+});
+
+describe('Results tab: Give Classic and school lines are Magic City Classic only', () => {
+  const round1 = () => storageService.getCompetition().rounds.find((r) => r.roundType === 'booth')!;
+  const withFounders = () => {
+    const c = storageService.getCompetition();
+    // Team 0: no school and no founders; team 1: founders listed.
+    const teams = c.teams.map((t, i) => (i === 0 ? { ...t, school: undefined, founderNames: undefined } : i === 1 ? { ...t, founderNames: 'Pat Example' } : t));
+    storageService.saveCompetition({ ...c, teams });
+    return storageService.getCompetition();
+  };
+
+  it('EH: no Give Classic column, no "School needed", no "Founders: N/A"; listed founders still show', () => {
+    const c = withFounders();
+    render(<LiveSubmissionBoard competition={c} activeRound={round1()} hideBooths />);
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/Give Classic/);
+    expect(text).not.toMatch(/School needed/);
+    expect(text).not.toMatch(/Founders: N\/A/);
+    expect(text).toMatch(/Founders: Pat Example/);
+    // Scores and totals are still there.
+    expect(screen.getAllByText('Total').length).toBeGreaterThan(0);
+  });
+
+  it('Magic City Classic: the Give Classic column, "School needed" and "Founders: N/A" still show', () => {
+    const c = withFounders();
+    render(<LiveSubmissionBoard competition={c} activeRound={round1()} />);
+    expect(screen.getByText('Give Classic bonus')).toBeInTheDocument();
+    expect(screen.getAllByText(/School needed/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Founders: N\/A/).length).toBeGreaterThan(0);
+  });
+});
+
+describe('Floor support page as EH staff see it', () => {
+  it('the #/status page talks about teams, never booths, when Round 1 is a PIN round', () => {
+    window.location.hash = '#/status';
+    cloudState = staffCloud({ [round1Id()]: true });
+    render(<App />);
+    const text = document.body.textContent ?? '';
+    expect(text).toMatch(/teams? (is|are) still waiting|Every team is done/);
+    expect(text).not.toMatch(/booths? (is|are) still waiting|Every booth is done/);
   });
 });

@@ -91,3 +91,34 @@ describe('Floor support status for the EH finale rounds', () => {
     expect(text).not.toMatch(/\bpts\b|points/i);
   });
 });
+
+describe('Floor support page wording for EH (no booths)', () => {
+  it('Round 2: the group is headed with the round name, and the summary counts teams, never booths', () => {
+    const c = setUp({ 'round-1': 'completed', [R2]: 'live' });
+    render(<FloorStatusBoard competition={c} scope="all" marks={[mark(c, R2, 'judge-c', 0)]} hideBooths />);
+    const group = screen.getByRole('listitem', { name: 'Round 2 - Top 10 Pitch and Demo' });
+    expect(group.querySelector('h3')).toHaveTextContent('Round 2 - Top 10 Pitch and Demo');
+    expect(screen.getByText(/2 teams are still waiting\./)).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Teams' })).toBeInTheDocument();
+    const text = document.body.textContent ?? '';
+    expect(text).not.toMatch(/booth/i);
+    expect(text).not.toMatch(/\bFinale\b(?! )/);
+  });
+
+  it('Round 3: its own name; one team waiting; every team done once all marks are in', () => {
+    const c = setUp({ 'round-1': 'completed', [R2]: 'completed', [R3]: 'live' });
+    const { unmount } = render(<FloorStatusBoard competition={c} scope="all" marks={[mark(c, R3, 'judge-d', 1)]} hideBooths />);
+    expect(screen.getByRole('listitem', { name: 'Round 3 - Top 5 Pitch Finale' })).toBeInTheDocument();
+    expect(screen.getByText(/1 team is still waiting\./)).toBeInTheDocument();
+    unmount();
+    render(<FloorStatusBoard competition={c} scope="all" marks={[mark(c, R3, 'judge-d', 1), mark(c, R3, 'judge-e', 1)]} hideBooths />);
+    expect(screen.getByText(/Every team is done\./)).toBeInTheDocument();
+  });
+
+  it('Magic City Classic (booths shown) keeps "Finale" and the booth wording', () => {
+    const c = setUp({ 'round-1': 'completed', [R2]: 'live' });
+    render(<FloorStatusBoard competition={c} scope="all" marks={[]} />);
+    expect(screen.getByRole('listitem', { name: 'Finale' })).toBeInTheDocument();
+    expect(screen.getByText(/1 booth is still waiting\./)).toBeInTheDocument();
+  });
+});
