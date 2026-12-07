@@ -22,7 +22,7 @@ export const EH_GROUP = 'Round 1';
 export const EH_TITLE = 'Entrepreneurship Hackathon 2026-2027';
 export const EH_ROUND1_NAME = 'Round 1';
 // The header's date and location lines (the competition's date and location).
-export const EH_DATE = 'Wednesday, December 16, 2026 to Tuesday, January 5, 2027';
+export const EH_DATE = 'Friday, December 18, 2026 to Tuesday, January 5, 2027';
 export const EH_LOCATION = 'Virtual';
 // Round 2 keeps its categories; only the names change.
 export const EH_ROUND2_NAME = 'Round 2 - Top 10 Pitch and Demo';

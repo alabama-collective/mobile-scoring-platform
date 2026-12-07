@@ -98,7 +98,7 @@ We're merging early instead of using a separate test site. Read all four section
 4. **Practice:** reset, upload the practice sheet, test (section 2).
 5. **Clean up** as in section 3.
 6. **Real upload on Dec 16.** Check it with the round in Draft; the PIN screen already keeps out anyone without a PIN.
-7. **Set up the finale rounds and open Round 1 on Dec 16** (section 5).
+7. **Set up the finale rounds and open Round 1 on Dec 16** (section 5). Judging starts Friday, Dec 18.
 
 **A lost or borrowed device:** on the admin page, next to the judge's Unlock, use **Sign out everywhere**. It shows how many devices the judge is signed in on, asks to confirm, and signs them out on all of them. Anything not yet saved on those devices is lost. The judge signs in again with their PIN. For practice clean-up, `judgeSessions` is still deleted in the console (section 3).
 
@@ -114,11 +114,11 @@ Step by step, for one person running it alone. "Admin page" is the staff page (C
 
 **Never open two rounds at once.** The app refuses to open Round 2 while Round 1 is open, and Round 3 while Round 2 is open.
 
-### Dec 16: before Round 1 judging starts
+### Dec 16: before Round 1 judging starts on Dec 18
 
 1. Export, then reset (type RESET), then the real upload, with `--check` first (sections 3 and 4).
 2. On the admin page, Round 1: check "PIN sign-in for this round" is on and "Scores due" is Jan 5, 2027, 5:00 PM CT.
-3. Press **Set up EH Rounds 2 and 3**, then OK. Rounds 2 and 3 appear as Draft, each with the same 100-point rubric as Round 1. The header date line reads "Wednesday, December 16, 2026 to Tuesday, January 5, 2027".
+3. Press **Set up EH Rounds 2 and 3**, then OK. Rounds 2 and 3 appear as Draft, each with the same 100-point rubric as Round 1. The header date line reads "Friday, December 18, 2026 to Tuesday, January 5, 2027".
 4. Round 1: press **Open Round (LIVE)**, then OK. Don't open Round 2 or Round 3.
 5. Check on one phone: the judge link, "I'm a judge", your test judge's name, the PIN. You should see the teams. Sign out.
 

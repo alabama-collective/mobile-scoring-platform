@@ -52,8 +52,8 @@ describe('Set up EH Rounds 2 and 3', () => {
 
   it('fixes the date line: no "Round 1 judging:" label', () => {
     storageService.setUpEhFinale();
-    expect(comp().date).toBe('Wednesday, December 16, 2026 to Tuesday, January 5, 2027');
-    expect(EH_DATE).toBe('Wednesday, December 16, 2026 to Tuesday, January 5, 2027');
+    expect(comp().date).toBe('Friday, December 18, 2026 to Tuesday, January 5, 2027');
+    expect(EH_DATE).toBe('Friday, December 18, 2026 to Tuesday, January 5, 2027');
   });
 
   it('leaves Round 1, the teams and the judges exactly as they were', () => {

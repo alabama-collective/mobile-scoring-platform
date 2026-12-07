@@ -183,7 +183,7 @@ describe("The upload sets the hackathon's names", () => {
   });
 
   it('the header shows the Round 1 judging dates, without a "Round 1 judging:" label, and "Virtual"', () => {
-    expect(w.competition.date).toBe('Wednesday, December 16, 2026 to Tuesday, January 5, 2027');
+    expect(w.competition.date).toBe('Friday, December 18, 2026 to Tuesday, January 5, 2027');
     expect(w.competition.location).toBe('Virtual');
   });
 
