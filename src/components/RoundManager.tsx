@@ -20,6 +20,8 @@ interface RoundManagerProps {
   grace?: GraceControls;
   // EH Round 1 (a PIN round): one group, no booths, so no Booths list.
   hideBooths?: boolean;
+  // EH Pitch Finale: "Set up EH Rounds 2 and 3". Returns a message when refused.
+  onSetUpEhFinale?: () => string | null;
 }
 
 export interface GraceControls {
@@ -87,6 +89,7 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
   competition,
   grace,
   hideBooths = false,
+  onSetUpEhFinale,
 }) => {
   const activeRound = rounds.find((r) => r.id === activeRoundId) || rounds[0];
 
@@ -142,6 +145,18 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
     )
       return;
     onCloneRound1ToRound2();
+  };
+
+  const [finaleMessage, setFinaleMessage] = useState('');
+  const handleSetUpEhFinale = () => {
+    if (!onSetUpEhFinale) return;
+    if (
+      !window.confirm(
+        'Set up Rounds 2 and 3 for the EH finale? Both get a copy of the Round 1 rubric (100 points) and their names. Teams already picked are kept. Round 1 does not change.'
+      )
+    )
+      return;
+    setFinaleMessage(onSetUpEhFinale() ?? 'Rounds 2 and 3 are set up. Pick their teams and judges before opening them.');
   };
 
   const [newCategoryInput, setNewCategoryInput] = useState('');
@@ -216,8 +231,23 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
           </p>
         </div>
 
+        {/* EH Pitch Finale: Rounds 2 and 3 get Round 1's rubric, their names
+            and hand-picked teams (storageService.setUpEhFinale). */}
+        {hideBooths && onSetUpEhFinale && (
+          <div className="flex flex-col items-start sm:items-end gap-1">
+            <button
+              onClick={handleSetUpEhFinale}
+              className="flex items-center space-x-2 px-3.5 py-2 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-semibold text-xs rounded-xs shadow-tac-sm transition-all"
+            >
+              <Copy className="w-4 h-4 text-tac-gold-300" />
+              <span>Set up EH Rounds 2 and 3</span>
+            </button>
+            {finaleMessage && <span className="text-[11px] text-tac-stone-300">{finaleMessage}</span>}
+          </div>
+        )}
+
         {/* Round 1 -> Round 2 Cloner (MSP-33) */}
-        {round1 && round1 !== round2 && (
+        {!(hideBooths && onSetUpEhFinale) && round1 && round1 !== round2 && (
           <div className="flex flex-col items-start sm:items-end gap-1">
           <button
             onClick={handleCopyRound1}

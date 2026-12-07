@@ -35,13 +35,14 @@ const JudgePinRow: React.FC<{
   judge: Judge;
   pin: string | undefined;
   showPins: boolean;
+  finale?: boolean;
   tries: number;
   onSave: (pin: string) => Promise<void>;
   onUnlock: () => Promise<void>;
   // Staff "Sign out everywhere": devices this judge is signed in on.
   devices?: number;
   onSignOutEverywhere?: () => Promise<void>;
-}> = ({ judge, pin, showPins, tries, onSave, onUnlock, devices, onSignOutEverywhere }) => {
+}> = ({ judge, pin, showPins, finale = false, tries, onSave, onUnlock, devices, onSignOutEverywhere }) => {
   const locked = tries >= MAX_PIN_TRIES;
   const [typed, setTyped] = useState('');
   const save = async (e: React.FormEvent) => {
@@ -54,7 +55,7 @@ const JudgePinRow: React.FC<{
       <span className="flex items-center gap-3 min-w-0">
         <span className="font-bold text-white">{judge.name}</span>
         {pin === undefined ? (
-          <span className="text-amber-300">No PIN yet: not on the Round 1 list</span>
+          <span className="text-amber-300">{finale ? "No PIN yet: not on this round's list" : 'No PIN yet: not on the Round 1 list'}</span>
         ) : (
           <span className="font-mono tracking-widest text-tac-stone-200" aria-label={`PIN for ${judge.name}`}>
             {showPins ? pin : '••••'}
@@ -132,6 +133,9 @@ export interface RoundJudgePinsProps {
   closeAt?: string | null;
   onWriteRubricCopy?: () => Promise<boolean> | boolean;
   onSaveCloseAt?: (iso: string) => Promise<boolean> | boolean;
+  // EH finale (Rounds 2 and 3): judges join the round's panel on the Judge
+  // Roster, so no "add judge" here, and there is no close time.
+  finale?: boolean;
 }
 
 export const CLOSE_TIME_HELP = 'Enter a date and a time in Central time, for example Jan 5, 2027 and 5:00 PM.';
@@ -153,6 +157,7 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   closeAt,
   onWriteRubricCopy,
   onSaveCloseAt,
+  finale = false,
 }) => {
   const [name, setName] = useState('');
   // The close time, typed and shown in Central time.
@@ -262,7 +267,8 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
   };
 
   const withPin = judges.filter((j) => pins[j.id] !== undefined).length;
-  const warnings = pinRoundSetupWarnings({ round, storedLimits, closeAt });
+  // A finale round has no close time, so no warning about one.
+  const warnings = pinRoundSetupWarnings({ round, storedLimits, closeAt }).filter((w) => !finale || !w.startsWith('No close time'));
   const lockedCount = judges.filter((j) => (tries[j.id] ?? 0) >= MAX_PIN_TRIES).length;
 
   return (
@@ -326,6 +332,7 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
             </ul>
           )}
 
+          {!finale && (
           <form onSubmit={saveCloseAt} className="flex flex-wrap gap-2 items-end" aria-label="Scores due">
             <div className="text-xs text-tac-stone-300 w-full flex items-center gap-1.5 font-semibold">
               <CalendarClock className="w-3.5 h-3.5 text-tac-gold-500" /> Scores due (Central time)
@@ -351,7 +358,13 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
               {closeAt ? `Scores due ${formatCentral(closeAt)}` : 'No close time set'}
             </span>
           </form>
+          )}
 
+          {finale ? (
+            <p className="text-xs text-tac-stone-400">
+              This round's judges are the ones ticked for it under Judge Roster. Give each of them a PIN here.
+            </p>
+          ) : (
           <form onSubmit={add} className="flex flex-wrap gap-2 items-end">
             <label className="flex-1 min-w-[12rem] text-xs text-tac-stone-300">
               Judge name
@@ -381,6 +394,7 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
               <UserPlus className="w-3.5 h-3.5" /> Add
             </button>
           </form>
+          )}
           {message && (
             <p role="status" className="text-xs text-tac-gold-300">
               {message}
@@ -388,7 +402,7 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
           )}
 
           {judges.length === 0 ? (
-            <p className="text-xs text-tac-stone-400">No Round 1 judges yet.</p>
+            <p className="text-xs text-tac-stone-400">{finale ? 'No judges on this round yet. Tick them under Judge Roster.' : 'No Round 1 judges yet.'}</p>
           ) : (
             <>
               <div className="flex items-center justify-between gap-2">
@@ -413,6 +427,7 @@ export const RoundJudgePins: React.FC<RoundJudgePinsProps> = ({
                     judge={j}
                     pin={pins[j.id]}
                     showPins={showPins}
+                    finale={finale}
                     tries={tries[j.id] ?? 0}
                     onSave={(p) => savePin(j, p)}
                     onUnlock={() => unlock(j)}

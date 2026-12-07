@@ -1,5 +1,5 @@
 import type { BoothDetails, Competition, Judge, Round, Team } from '../types';
-import { finalistTeams } from './finalists';
+import { teamsInRound } from './finalists';
 
 // MSP-47, MSP-38, MSP-48 and Steph's stories B, C and D: who judges what.
 // Round 1 has booths. Each Round 1 judge has one booth and scores only the
@@ -22,6 +22,11 @@ export const boothsHidden = (comp: Competition, pinRounds: Record<string, boolea
 
 export const isFinaleJudge = (judge: Judge): boolean => judge.roster === 'finale';
 
+// EH finale: each finale round has its own panel. A finale judge with no
+// rounds set judges every finale round, as before.
+export const onFinalePanel = (judge: Judge, round: Round): boolean =>
+  isFinaleJudge(judge) && (!judge.roundIds || judge.roundIds.includes(round.id));
+
 // Steph, Oct 20: booths are named "Booth 1" to "Booth 10", with the category
 // and the location (for example "Level 2, Bay 14") as separate fields.
 export const boothDetails = (comp: Competition, booth: string): BoothDetails =>
@@ -43,7 +48,7 @@ export const setBoothDetails = (comp: Competition, booth: string, details: Booth
 // The judges who score a round: Round 1 judges for the booth round, the
 // finale judge list for the finale.
 export const judgesForRound = (comp: Competition, round: Round | undefined): Judge[] =>
-  comp.judges.filter((j) => (round?.roundType === 'finale' ? isFinaleJudge(j) : !isFinaleJudge(j)));
+  comp.judges.filter((j) => (round?.roundType === 'finale' ? onFinalePanel(j, round) : !isFinaleJudge(j)));
 
 // The teams a judge scores in a round. Round 1: only their booth (none if
 // they have no booth). Finale: every team in the finale.
@@ -59,8 +64,9 @@ export const judgesToSignIn = (comp: Competition): Judge[] => {
 
 export const teamsForJudge = (comp: Competition, round: Round, judge: Judge | undefined): Team[] => {
   if (!judge) return [];
-  // Story A: the finale has only the booth winners (the finalists).
-  if (round.roundType === 'finale') return isFinaleJudge(judge) ? finalistTeams(comp) : [];
+  // Story A: the finale has only the booth winners (the finalists), or the
+  // teams staff picked for this round; only judges on its panel score it.
+  if (round.roundType === 'finale') return onFinalePanel(judge, round) ? teamsInRound(comp, round) : [];
   if (isFinaleJudge(judge) || !judge.boothAssigned) return [];
   return comp.teams.filter((t) => t.boothCategory === judge.boothAssigned);
 };
@@ -71,6 +77,37 @@ export const judgesForTeam = (comp: Competition, round: Round | undefined, team:
   judgesForRound(comp, round).filter(
     (j) => round?.roundType === 'finale' || (!!j.boothAssigned && j.boothAssigned === team.boothCategory)
   );
+
+// The live rounds a judge's screen offers (story D): Round 1 judges only
+// Round 1, finale judges only the finale rounds on their panel. With no
+// judge picked yet, every live round.
+export const liveRoundsForJudge = (comp: Competition, judge: Judge | undefined): Round[] =>
+  comp.rounds.filter(
+    (r) =>
+      r.status === 'live' &&
+      (!judge || (r.roundType === 'finale' ? onFinalePanel(judge, r) : !isFinaleJudge(judge)))
+  );
+
+// Opening any finale round turns PIN sign-in off on every judge's phone (the
+// judge screen follows the finale). So while a PIN round is open, no finale
+// round may open: Round 1 judging is never cut off by mistake.
+export const finaleOpenBlocked = (comp: Competition, pinRounds: Record<string, boolean> | undefined, roundId: string): boolean =>
+  comp.rounds.find((r) => r.id === roundId)?.roundType === 'finale' &&
+  comp.rounds.some((r) => r.roundType !== 'finale' && r.status === 'live' && !!pinRounds?.[r.id]);
+
+export const FINALE_OPEN_BLOCKED =
+  "Round 1 is open with PIN sign-in. Close Round 1 first: opening a finale round would sign every Round 1 judge's phone out of PIN sign-in.";
+
+// EH finale: one finale round open at a time, so judges on both panels
+// always land on the right round. Opening a finale round while another is
+// open is refused; Round 1 is never affected.
+export const otherFinaleOpen = (comp: Competition, roundId: string): Round | undefined =>
+  comp.rounds.find((r) => r.id === roundId)?.roundType === 'finale'
+    ? comp.rounds.find((r) => r.roundType === 'finale' && r.status === 'live' && r.id !== roundId)
+    : undefined;
+
+export const otherFinaleOpenMessage = (open: Round): string =>
+  `Close "${open.name}" first. Only one finale round can be open at a time.`;
 
 export const isJudgeExpected = (comp: Competition, round: Round | undefined, team: Team, judge: Judge): boolean =>
   judgesForTeam(comp, round, team).some((j) => j.id === judge.id);

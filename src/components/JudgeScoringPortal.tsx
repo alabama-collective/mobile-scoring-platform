@@ -225,8 +225,15 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
     return true;
   };
 
+  // EH finale (hand-picked teams): the team's Round 1 group ("Round 1") means
+  // nothing here, so it isn't shown. Booths still show everywhere else.
+  const showGroup = !(activeRound.roundType === 'finale' && activeRound.teamIds);
+
   const effectiveJudgeId = lockedJudgeId ?? selectedJudgeId;
-  const currentJudge = judges.find((j) => j.id === effectiveJudgeId) || judges[0];
+  // EH finale: a judge signed in to a finale round that isn't on its panel is
+  // never quietly scored as the panel's first judge.
+  const offPanel = lockedJudgeId !== undefined && activeRound.roundType === 'finale' && !judges.some((j) => j.id === lockedJudgeId);
+  const currentJudge = offPanel ? undefined : judges.find((j) => j.id === effectiveJudgeId) || judges[0];
 
   // MSP-48 and story C: a Round 1 judge sees only the teams at their booth.
   const teams = teamsForJudge(competition, activeRound, currentJudge);
@@ -703,12 +710,16 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       <div className="max-w-xl mx-auto bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-6 text-center space-y-3">
         <AlertTriangle className="w-8 h-8 text-tac-gold-500 mx-auto" />
         <h2 className="font-display font-bold text-lg text-white">
-          {!currentJudge
+          {offPanel
+            ? "You aren't on this round's judge panel"
+            : !currentJudge
             ? 'No judges have been added for this round yet'
             : noBooth
             ? 'Ask staff to assign you a booth'
             : activeRound.roundType === 'booth'
             ? `No teams are in ${currentJudge.boothAssigned} yet`
+            : activeRound.teamIds
+            ? 'No teams are in this round yet'
             : 'No teams are in the finale yet'}
         </h2>
         <p className="text-sm text-tac-stone-300">
@@ -805,7 +816,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
                     <span className="text-xs font-semibold text-white block">
                       {team.name}
                     </span>
-                    <span className="text-[10px] text-tac-stone-400">{team.boothCategory}</span>
+                    {showGroup && <span className="text-[10px] text-tac-stone-400">{team.boothCategory}</span>}
                   </div>
                   {sub && !isSubmittedScore(sub) ? (
                     <span className="px-1.5 py-0.5 bg-tac-gold-950 text-tac-gold-300 border border-tac-gold-800 text-[10px] rounded-xs font-semibold">
@@ -854,7 +865,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         </h1>
 
         <div className="flex items-center justify-center space-x-2 text-xs text-tac-stone-300 font-light">
-          <span>{selectedTeam ? boothLabel(competition, selectedTeam.boothCategory) : ''}</span>
+          <span>{selectedTeam && showGroup ? boothLabel(competition, selectedTeam.boothCategory) : ''}</span>
         </div>
 
         {/* Story F: the staff-controlled finale timer. Round 1 has none. */}

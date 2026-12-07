@@ -189,6 +189,8 @@ const main = async () => {
       isLocked: false,
       // Reset also removes every booth; the rubric stays.
       ...(command === 'reset' ? { boothCategories: [], boothDetails: {} } : {}),
+      // EH finale: the teams picked for Rounds 2 and 3 go with the teams.
+      ...(command === 'reset' && r.teamIds ? { teamIds: [] } : {}),
     }));
     if (command === 'reset') {
       await updateDoc(compRef, {

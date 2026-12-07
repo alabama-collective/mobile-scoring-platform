@@ -38,6 +38,7 @@ export interface Judge {
   email?: string;
   boothAssigned?: string;       // MSP-38: Round 1 booth, picked from the booth list
   roster?: JudgeRoster;         // Steph's story D: Round 1 judge (default) or finale judge
+  roundIds?: string[];          // EH finale: the finale rounds on this judge's panel (none set = every finale round)
 }
 
 export type JudgeRoster = 'booth' | 'finale';
@@ -110,6 +111,7 @@ export interface Round {
   confirmReason?: string;       // Story A guard: why results were confirmed with scores missing
   boothWinners?: Record<string, string>; // Story A, Round 1: booth -> winning team id
   finalists?: Record<string, string>;    // Story A, finale: booth -> team id competing for that booth
+  teamIds?: string[];           // EH finale: the teams staff picked by hand for this round (set = only these)
 }
 
 export interface Competition {

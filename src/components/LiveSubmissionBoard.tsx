@@ -44,6 +44,12 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
   const isBooth = activeRound.roundType === 'booth';
   // Booth columns, headings and wording show only in a Round 1 with booths.
   const showBooths = !(isBooth && hideBooths);
+  // EH Pitch Finale: finale rounds with hand-picked teams (Rounds 2 and 3).
+  // Nothing goes through on its own, and places come from the last round only.
+  const finaleRounds = competition.rounds.filter((r) => r.roundType === 'finale');
+  const handPicked = finaleRounds.some((r) => r.teamIds);
+  const isLastFinale = !isBooth && finaleRounds[finaleRounds.length - 1]?.id === activeRound.id;
+  const showPlaces = isBooth || isLastFinale;
   // MSP-48: Round 1 judges for Round 1, the finale judge list for the finale.
   const judges = judgesForRound(competition, activeRound);
   const summaries = storageService.getTeamScoreSummaries(activeRound.id);
@@ -332,13 +338,22 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
       {/* Story A: no finalists until Round 1 is confirmed */}
       {!isBooth && roundTeams.length === 0 && (
         <div className="bg-tac-ink-800 rounded-sm border border-amber-700/60 p-5 text-sm text-tac-stone-200">
-          <strong className="text-amber-300">No finalists yet.</strong> Confirm the Round 1 results, and each booth winner goes to the
-          finale automatically.
+          {activeRound.teamIds ? (
+            <>
+              <strong className="text-amber-300">No teams picked yet.</strong> Tick this round's teams under "Teams in{' '}
+              {activeRound.name}" on the Competition Rounds page.
+            </>
+          ) : (
+            <>
+              <strong className="text-amber-300">No finalists yet.</strong> Confirm the Round 1 results, and each booth winner goes to the
+              finale automatically.
+            </>
+          )}
         </div>
       )}
 
       {/* Story A: who goes to the finale, with a swap for a winner who cannot compete */}
-      {isBooth && activeRound.isResultsFinalized && Object.keys(finalists).length > 0 && (
+      {isBooth && !handPicked && activeRound.isResultsFinalized && Object.keys(finalists).length > 0 && (
         <div className="bg-tac-ink-800 rounded-sm border border-tac-gold-700/60 p-5 space-y-3">
           <div>
             <h3 className="font-display font-bold text-sm text-tac-stone-100 uppercase tracking-wider">Finalists</h3>
@@ -476,9 +491,9 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                         ) : (
                           (isBooth && activeRound.boothWinners
                             ? activeRound.boothWinners[summary.team.boothCategory] === summary.team.id
-                            : isLeader) && (
+                            : isLeader && showPlaces) && (
                             <span className="bg-tac-gold-900/80 text-tac-gold-300 border border-tac-gold-700 text-[10px] px-1.5 py-0.2 rounded-xs font-semibold">
-                              {!showBooths ? 'Top score' : isBooth ? 'Booth Winner ($1k)' : '1st Place ($4k)'}
+                              {!showBooths ? 'Top score' : isBooth ? 'Booth Winner ($1k)' : hideBooths ? '1st Place' : '1st Place ($4k)'}
                             </span>
                           )
                         )}
@@ -724,7 +739,10 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                 ) : (
                   // Meeting, Oct 23: the finale summary lists all three places, not only the winner.
                   // Teams tied on points share a place.
-                  summaries
+                  // EH: Round 2 has no places; staff pick Round 3's teams by hand.
+                  !isLastFinale ? (
+                    <p>• Places come from the last round. Pick the next round's teams on its tab.</p>
+                  ) : summaries
                     .filter((s) => s.rank && PLACE[s.rank])
                     .map((s) => (
                       <p key={s.team.id}>
@@ -735,7 +753,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                 {isBooth && (
                   <p>• Give Classic bonus: <strong>{competition.bonusPointsApplied ? competition.winningRegion : 'None'}</strong></p>
                 )}
-                {isBooth && <p>• Each booth winner goes to the finale automatically.</p>}
+                {isBooth && !handPicked && <p>• Each booth winner goes to the finale automatically.</p>}
               </div>
 
               {/* Story A: a tie for first needs staff to pick the booth winner */}

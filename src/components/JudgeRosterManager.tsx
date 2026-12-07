@@ -28,8 +28,15 @@ const RosterList: React.FC<{
   const [judgeEmail, setJudgeEmail] = useState('');
   const [booth, setBooth] = useState(NO_BOOTH);
   const [nameError, setNameError] = useState('');
+  // EH finale: with more than one finale round, each finale judge is on the
+  // panel of the rounds ticked (none set yet = every finale round).
+  const [newRounds, setNewRounds] = useState<string[]>([]);
+  const [panelMessage, setPanelMessage] = useState('');
   const booths = boothList(competition);
   const isFinale = roster === 'finale';
+  const finaleRounds = competition.rounds.filter((r) => r.roundType === 'finale');
+  const panels = isFinale && finaleRounds.length > 1;
+  const panelOf = (judge: Judge) => judge.roundIds ?? finaleRounds.map((r) => r.id);
   const showBooths = !isFinale && !hideBooths;
   const judges = competition.judges.filter((j) => isFinaleJudge(j) === isFinale);
   const refresh = () => onUpdateCompetition(storageService.getCompetition());
@@ -46,16 +53,51 @@ const RosterList: React.FC<{
       setNameError(`${same.name} is already on this list. Use a different name, or remove the first one.`);
       return;
     }
+    if (panels && newRounds.length === 0) {
+      setNameError('Tick the round(s) this judge scores.');
+      return;
+    }
     storageService.addJudge({
       name: judgeName.trim(),
       email: judgeEmail.trim() || undefined,
       ...(isFinale ? { roster: 'finale' as const } : { boothAssigned: (hideBooths ? booths[0] : booth) || undefined }),
+      ...(panels ? { roundIds: finaleRounds.map((r) => r.id).filter((id) => newRounds.includes(id)) } : {}),
     });
     refresh();
     setJudgeName('');
     setJudgeEmail('');
     setBooth(NO_BOOTH);
+    setNewRounds([]);
   };
+
+  const handlePanel = (judge: Judge, roundId: string, on: boolean) => {
+    const current = panelOf(judge);
+    const next = finaleRounds.map((r) => r.id).filter((id) => (id === roundId ? on : current.includes(id)));
+    if (next.length === 0) {
+      setPanelMessage(`${judge.name} needs at least one round.`);
+      return;
+    }
+    setPanelMessage('');
+    storageService.updateJudge(judge.id, { roundIds: next });
+    refresh();
+  };
+
+  const roundBoxes = (label: string, checked: (roundId: string) => boolean, onChange: (roundId: string, on: boolean) => void) => (
+    <div className="flex flex-wrap gap-x-3 gap-y-1">
+      {finaleRounds.map((r) => (
+        <label key={r.id} className="flex items-center gap-1 text-[11px] text-tac-stone-300">
+          <input
+            type="checkbox"
+            aria-label={`${label} judges ${r.name}`}
+            checked={checked(r.id)}
+            onChange={(e) => onChange(r.id, e.target.checked)}
+            className="accent-tac-gold-600"
+          />
+          {r.name}
+        </label>
+      ))}
+    </div>
+  );
 
   const handleMove = (judge: Judge, to: string) => {
     storageService.updateJudge(judge.id, { boothAssigned: to || undefined });
@@ -83,7 +125,9 @@ const RosterList: React.FC<{
         </h3>
         <p className="text-[11px] text-tac-stone-400 mt-0.5">
           {isFinale
-            ? `They score every finalist in the finale.${hideBooths ? '' : ' No booth.'}`
+            ? panels
+              ? 'Each judge scores every team in the rounds ticked under their name.'
+              : `They score every finalist in the finale.${hideBooths ? '' : ' No booth.'}`
             : hideBooths
             ? 'Every Round 1 judge scores every team.'
             : 'Each judge scores only the teams at their booth. Booths come from the Booths list in Competition Rounds.'}
@@ -123,9 +167,18 @@ const RosterList: React.FC<{
           <span>Add</span>
         </button>
       </form>
-      {nameError && (
+      {panels &&
+        roundBoxes(
+          'New judge',
+          (id) => newRounds.includes(id),
+          (id, on) => {
+            setNewRounds((cur) => (on ? [...cur, id] : cur.filter((x) => x !== id)));
+            setNameError('');
+          }
+        )}
+      {(nameError || panelMessage) && (
         <p role="alert" className="text-xs font-semibold text-red-300">
-          {nameError}
+          {nameError || panelMessage}
         </p>
       )}
 
@@ -138,6 +191,12 @@ const RosterList: React.FC<{
             <div className="min-w-0">
               <span className="font-bold text-xs text-white block">{judge.name}</span>
               <span className="text-[11px] text-tac-stone-400">{judge.email || 'No email'}</span>
+              {panels &&
+                roundBoxes(
+                  judge.name,
+                  (id) => panelOf(judge).includes(id),
+                  (id, on) => handlePanel(judge, id, on)
+                )}
             </div>
             <div className="flex items-center gap-1.5">
               {showBooths && (
