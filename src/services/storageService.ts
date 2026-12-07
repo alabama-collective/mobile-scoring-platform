@@ -229,6 +229,26 @@ class StorageService {
     return { ok: true };
   }
 
+  // EH Pitch Finale: the teams staff picked by hand for Round 2 or 3. Only a
+  // hand-picked finale round (teamIds set by "Set up EH Rounds 2 and 3"), and
+  // not once it is completed. Teams may be added at any time; a team that
+  // already has scores in this round stays (as with today's finalist swap).
+  setRoundTeams(
+    roundId: string,
+    teamIds: string[]
+  ): { ok: true } | { ok: false; error: 'not-picked-round' | 'completed' } | { ok: false; error: 'has-scores'; teamId: string } {
+    const comp = this.getCompetition();
+    const round = comp.rounds.find((r) => r.id === roundId);
+    if (!round || round.roundType !== 'finale' || !round.teamIds) return { ok: false, error: 'not-picked-round' };
+    if (round.status === 'completed') return { ok: false, error: 'completed' };
+    const subs = this.getAllSubmissions();
+    const dropped = round.teamIds.find((id) => !teamIds.includes(id) && teamHasRoundScores(subs, roundId, id));
+    if (dropped) return { ok: false, error: 'has-scores', teamId: dropped };
+    const ids = [...new Set(teamIds)];
+    this.saveCompetition({ ...comp, rounds: comp.rounds.map((r) => (r.id === roundId ? { ...r, teamIds: ids } : r)) });
+    return { ok: true };
+  }
+
   setRoundStatus(roundId: string, status: 'draft' | 'live' | 'completed'): Competition {
     const comp = this.getCompetition();
     const round = comp.rounds.find((r) => r.id === roundId);

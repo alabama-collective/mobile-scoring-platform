@@ -39,6 +39,7 @@ import {
   LoadingSavedScores,
 } from './components/JudgeShell';
 import { Header } from './components/Header';
+import { FinaleTeamPicker } from './components/FinaleTeamPicker';
 import { RoundManager } from './components/RoundManager';
 import { RubricBuilder } from './components/RubricBuilder';
 import { RegionalBonusPanel } from './components/RegionalBonusPanel';
@@ -212,6 +213,21 @@ export const App: React.FC = () => {
       'not-draft': 'Rounds 2 and 3 can only be set up while both are drafts.',
       'has-scores': "Round 2 or 3 already has scores, so it can't be set up again.",
     }[result.error];
+  };
+
+  // EH Pitch Finale: save a round's hand-picked teams. A message when refused.
+  const handleSetRoundTeams = (teamIds: string[]): string | null => {
+    if (!activeRound) return null;
+    const result = storageService.setRoundTeams(activeRound.id, teamIds);
+    if (result.ok) {
+      setCompetition(storageService.getCompetition());
+      return null;
+    }
+    if (result.error === 'has-scores') {
+      const name = competition.teams.find((t) => t.id === result.teamId)?.name ?? 'That team';
+      return `${name} already has scores in this round, so it stays.`;
+    }
+    return result.error === 'completed' ? 'This round is completed, so its teams can no longer change.' : null;
   };
 
   const handleCloneRound1 = () => {
@@ -625,6 +641,16 @@ export const App: React.FC = () => {
 
             {/* Story F: the finale timer, while the finale is live */}
             {competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live') && <FinaleTimerPanel />}
+
+            {/* EH Pitch Finale: the Top 10 / Top 5, picked by hand. */}
+            {activeRound && activeRound.roundType === 'finale' && activeRound.teamIds && (
+              <FinaleTeamPicker
+                competition={competition}
+                round={activeRound}
+                submissions={storageService.getAllSubmissions()}
+                onChange={handleSetRoundTeams}
+              />
+            )}
 
             {/* Rubric Builder with Custom Scales & Inline Prompts */}
             {activeRound && (
