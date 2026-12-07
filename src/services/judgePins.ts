@@ -54,14 +54,21 @@ export const isOfflineError = (e: unknown): boolean => {
 // 1. On a judge's device, the database refuses all 5 counts.
 // 2. The 5th wrong try: the try saved as count 5 and the session was refused,
 //    so the database has just recorded the lock.
+//
+// clearOwnSession (step 0): remove this phone's own leftover sign-in first.
+// A phone that lost track of its sign-in while the database kept it was
+// refused a new one with the correct PIN, and each try counted toward the
+// lock. With no signal it returns 'offline' before any try is sent.
 export const runPinSignIn = async (opts: {
   isJudgeDevice: boolean;
+  clearOwnSession?: () => Promise<void>;
   saveTry: (count: number) => Promise<void>;
   openSession: () => Promise<void>;
   onError?: (e: unknown) => void;
 }): Promise<PinSignInResult> => {
   if (!opts.isJudgeDevice) return 'not-judge-device';
   try {
+    await opts.clearOwnSession?.();
     let saved = 0;
     for (let n = 1; n <= MAX_PIN_TRIES && !saved; n++) {
       try {

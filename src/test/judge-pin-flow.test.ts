@@ -74,3 +74,61 @@ describe('runPinSignIn: when the screen says "locked"', () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 });
+
+// EH Round 1 testing: an iPhone lost track of its sign-in while the database
+// kept it. The database opens a new sign-in only for a phone with none, so
+// the correct PIN was refused as "doesn't match", and each try counted
+// toward the lock. Every sign-in now clears this phone's own leftover first.
+describe('runPinSignIn: a leftover sign-in on this phone', () => {
+  // The database still holds this phone's old sign-in until it is cleared.
+  const withLeftover = () => {
+    let leftover = true;
+    const order: string[] = [];
+    const clearOwnSession = vi.fn(async () => {
+      order.push('clear');
+      leftover = false;
+    });
+    const saveTry = vi.fn(async () => {
+      order.push('try');
+    });
+    const openSession = vi.fn(async () => {
+      order.push('open');
+      if (leftover) throw refused();
+    });
+    return { clearOwnSession, saveTry, openSession, order };
+  };
+
+  it('is cleared before the first try, so the correct PIN signs in', async () => {
+    const db = withLeftover();
+    expect(await runPinSignIn({ isJudgeDevice: true, ...db })).toBe('ok');
+    expect(db.order).toEqual(['clear', 'try', 'open']);
+    expect(db.clearOwnSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('with no signal while clearing → offline, and no try is sent (nothing counts)', async () => {
+    const db = withLeftover();
+    db.clearOwnSession.mockImplementationOnce(async () => {
+      throw offline();
+    });
+    expect(await runPinSignIn({ isJudgeDevice: true, ...db })).toBe('offline');
+    expect(db.saveTry).not.toHaveBeenCalled();
+    expect(db.openSession).not.toHaveBeenCalled();
+  });
+
+  it('clearing refused for any other reason → error, and no try is sent', async () => {
+    const onError = vi.fn();
+    const db = withLeftover();
+    db.clearOwnSession.mockImplementationOnce(async () => {
+      throw refused();
+    });
+    expect(await runPinSignIn({ isJudgeDevice: true, ...db, onError })).toBe('error');
+    expect(db.saveTry).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it('a browser signed in as staff clears nothing', async () => {
+    const db = withLeftover();
+    expect(await runPinSignIn({ isJudgeDevice: false, ...db })).toBe('not-judge-device');
+    expect(db.clearOwnSession).not.toHaveBeenCalled();
+  });
+});

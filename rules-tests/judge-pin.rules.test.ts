@@ -154,6 +154,52 @@ describe('Judge PIN sign in', () => {
     await assertFails(signIn(db, PHONE_A, JUDGE_A));
   });
 
+  // EH Round 1 testing: a phone that lost track of its sign-in, while the
+  // database kept it. Each sign-in now first clears this phone's own leftover
+  // (judgePinSignIn in src/services/cloud.ts). No rules change: these show the
+  // rules already allow exactly that, and nothing more.
+  describe('a leftover sign-in on this phone', () => {
+    const leaveSignedIn = async (uid: string, judgeId: string) => {
+      const db = judgeDb(uid);
+      await assertSucceeds(tryPin(db, judgeId, PIN, 1, uid));
+      await assertSucceeds(signIn(db, uid, judgeId));
+    };
+
+    it('the cause: with a leftover, the correct PIN is refused, and the try still counts', async () => {
+      await leaveSignedIn(PHONE_A, JUDGE_A);
+      const db = judgeDb(PHONE_A);
+      await assertSucceeds(tryPin(db, JUDGE_A, PIN, 1, PHONE_A)); // counted
+      await assertFails(signIn(db, PHONE_A, JUDGE_A));
+    });
+
+    it('the fix: the phone clears its own leftover, then the correct PIN signs in and the count goes back to 0', async () => {
+      await leaveSignedIn(PHONE_A, JUDGE_A);
+      const db = judgeDb(PHONE_A);
+      await assertSucceeds(deleteDoc(doc(db, `judgeSessions/${PHONE_A}`)));
+      await assertSucceeds(tryPin(db, JUDGE_A, PIN, 1, PHONE_A));
+      await assertSucceeds(signIn(db, PHONE_A, JUDGE_A));
+      // Count back to 0: the next try is count 1 again.
+      await assertSucceeds(deleteDoc(doc(db, `judgeSessions/${PHONE_A}`)));
+      await assertSucceeds(tryPin(db, JUDGE_A, PIN, 1, PHONE_A));
+    });
+
+    it('a phone with no leftover may still clear (nothing to delete)', async () => {
+      await assertSucceeds(deleteDoc(doc(judgeDb(PHONE_A), `judgeSessions/${PHONE_A}`)));
+    });
+
+    it("a phone can never clear another phone's sign-in: not another judge's, nor the same judge's other device", async () => {
+      await leaveSignedIn(PHONE_A, JUDGE_A);
+      await leaveSignedIn(PHONE_B, JUDGE_B);
+      const otherDevice = 'phone-a2'; // Judge A's second device
+      await leaveSignedIn(otherDevice, JUDGE_A);
+      const db = judgeDb(PHONE_A);
+      await assertFails(deleteDoc(doc(db, `judgeSessions/${PHONE_B}`)));
+      await assertFails(deleteDoc(doc(db, `judgeSessions/${otherDevice}`)));
+      // Staff still can ("Sign out everywhere").
+      await assertSucceeds(deleteDoc(doc(staffDb(), `judgeSessions/${PHONE_B}`)));
+    });
+  });
+
   it("a second phone cannot take over a correct PIN another phone entered", async () => {
     const dbA = judgeDb(PHONE_A);
     const dbB = judgeDb(PHONE_B);
