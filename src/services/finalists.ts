@@ -16,9 +16,18 @@ export const finalistTeams = (comp: Competition): Team[] => {
   return comp.teams.filter((t) => ids.has(t.id));
 };
 
-// The teams scored in a round: Round 1 has every team, the finale only its finalists.
+// EH finale: a round whose teams staff picked by hand (Top 10, Top 5) has
+// exactly those teams. Kept in the competition's team order.
+export const pickedTeams = (comp: Competition, round: Round): Team[] | null => {
+  if (!round.teamIds) return null;
+  const picked = new Set(round.teamIds);
+  return comp.teams.filter((t) => picked.has(t.id));
+};
+
+// The teams scored in a round: Round 1 has every team, the finale only its
+// finalists, or the teams picked for it by hand.
 export const teamsInRound = (comp: Competition, round: Round | undefined): Team[] =>
-  round?.roundType === 'finale' ? finalistTeams(comp) : comp.teams;
+  round?.roundType === 'finale' ? pickedTeams(comp, round) ?? finalistTeams(comp) : comp.teams;
 
 export interface BoothStanding {
   booth: string;

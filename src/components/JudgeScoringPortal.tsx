@@ -226,7 +226,10 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   };
 
   const effectiveJudgeId = lockedJudgeId ?? selectedJudgeId;
-  const currentJudge = judges.find((j) => j.id === effectiveJudgeId) || judges[0];
+  // EH finale: a judge signed in to a finale round that isn't on its panel is
+  // never quietly scored as the panel's first judge.
+  const offPanel = lockedJudgeId !== undefined && activeRound.roundType === 'finale' && !judges.some((j) => j.id === lockedJudgeId);
+  const currentJudge = offPanel ? undefined : judges.find((j) => j.id === effectiveJudgeId) || judges[0];
 
   // MSP-48 and story C: a Round 1 judge sees only the teams at their booth.
   const teams = teamsForJudge(competition, activeRound, currentJudge);
@@ -703,12 +706,16 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
       <div className="max-w-xl mx-auto bg-tac-ink-800 border border-tac-ink-700 rounded-sm p-6 text-center space-y-3">
         <AlertTriangle className="w-8 h-8 text-tac-gold-500 mx-auto" />
         <h2 className="font-display font-bold text-lg text-white">
-          {!currentJudge
+          {offPanel
+            ? "You aren't on this round's judge panel"
+            : !currentJudge
             ? 'No judges have been added for this round yet'
             : noBooth
             ? 'Ask staff to assign you a booth'
             : activeRound.roundType === 'booth'
             ? `No teams are in ${currentJudge.boothAssigned} yet`
+            : activeRound.teamIds
+            ? 'No teams are in this round yet'
             : 'No teams are in the finale yet'}
         </h2>
         <p className="text-sm text-tac-stone-300">

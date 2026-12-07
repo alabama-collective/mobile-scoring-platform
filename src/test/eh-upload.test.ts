@@ -182,9 +182,29 @@ describe("The upload sets the hackathon's names", () => {
     expect(finale(w.competition).rubric.criteria).toEqual(finale(before).rubric.criteria);
   });
 
-  it('the header shows the Round 1 judging dates and "Virtual"', () => {
-    expect(w.competition.date).toBe('Round 1 judging: Wednesday, December 16, 2026 to Tuesday, January 5, 2027');
+  it('the header shows the Round 1 judging dates, without a "Round 1 judging:" label, and "Virtual"', () => {
+    expect(w.competition.date).toBe('Wednesday, December 16, 2026 to Tuesday, January 5, 2027');
     expect(w.competition.location).toBe('Virtual');
+  });
+
+  // EH finale (Rounds 2 and 3): a second upload must not turn Round 3 into a
+  // second "Round 2", and the old picked teams go with the old teams.
+  it('with Rounds 2 and 3 set up, only Round 2 is renamed, and picked teams are emptied', () => {
+    const r2 = before.rounds.find((r) => r.roundType === 'finale')!;
+    const withR3 = {
+      ...before,
+      rounds: [
+        ...before.rounds.map((r) => (r.id === r2.id ? { ...r, teamIds: ['old-team'] } : r)),
+        { ...r2, id: 'round-3', name: 'Round 3 - Top 5', teamIds: ['old-team'] },
+      ],
+    };
+    const out = ehUploadWrites(withR3, plan).competition;
+    const finales = out.rounds.filter((r) => r.roundType === 'finale');
+    expect(finales.map((r) => r.name)).toEqual(['Round 2 - Top 10 Live Pitches', 'Round 3 - Top 5']);
+    expect(finales[1].rubric).toEqual(r2.rubric);
+    expect(finales.map((r) => r.teamIds)).toEqual([[], []]);
+    // Rounds without picked teams stay without them.
+    expect(w.competition.rounds.every((r) => r.teamIds === undefined)).toBe(true);
   });
 });
 

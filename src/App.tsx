@@ -50,7 +50,7 @@ import { TeamEditor } from './components/TeamEditor';
 import { FinaleTimerPanel } from './components/FinaleTimer';
 import { FloorStatusPage } from './components/FloorStatusBoard';
 import { FloorSupportViewers } from './components/FloorSupportViewers';
-import { renameBooth, isFinaleJudge, setBoothDetails, boothLabel, boothsHidden, judgesToSignIn } from './services/booths';
+import { renameBooth, liveRoundsForJudge, finaleOpenBlocked, FINALE_OPEN_BLOCKED, setBoothDetails, boothLabel, boothsHidden, judgesToSignIn } from './services/booths';
 import { RotateCcw, Calendar, MapPin, LogOut } from 'lucide-react';
 
 type Mode = 'start' | 'judge' | 'staff' | 'status';
@@ -187,12 +187,31 @@ export const App: React.FC = () => {
   };
 
   const handleUpdateRoundStatus = (roundId: string, status: RoundStatus) => {
+    // EH finale: never open a finale round while Round 1 (a PIN round) is open.
+    if (status === 'live' && finaleOpenBlocked(competition, cloud.pinRounds, roundId)) {
+      window.alert(FINALE_OPEN_BLOCKED);
+      return;
+    }
     const updatedComp = storageService.setRoundStatus(roundId, status);
     setCompetition({ ...updatedComp });
     // EH Round 1: opening a round writes its rubric copy straight away, so
     // judges' first saves are never refused for want of it.
     const opened = updatedComp.rounds.find((r) => r.id === roundId);
     if (status === 'live' && opened && cloud.isStaff) void writeRubricLimits(opened);
+  };
+
+  // EH Pitch Finale: "Set up EH Rounds 2 and 3". A message when refused.
+  const handleSetUpEhFinale = (): string | null => {
+    const result = storageService.setUpEhFinale();
+    if (result.ok) {
+      setCompetition(storageService.getCompetition());
+      return null;
+    }
+    return {
+      'no-round-1': 'There is no Round 1 to copy the rubric from.',
+      'not-draft': 'Rounds 2 and 3 can only be set up while both are drafts.',
+      'has-scores': "Round 2 or 3 already has scores, so it can't be set up again.",
+    }[result.error];
   };
 
   const handleCloneRound1 = () => {
@@ -417,9 +436,8 @@ export const App: React.FC = () => {
     const judge = competition.judges.find((j) => j.id === judgeId);
     // Steph's story D: Round 1 judges only ever see Round 1, finale judges
     // only the finale. Before their round opens they see "not started yet".
-    const liveRounds = competition.rounds.filter(
-      (r) => r.status === 'live' && (!judge || (r.roundType === 'finale') === isFinaleJudge(judge))
-    );
+    // EH finale: a finale judge is offered only the rounds on their panel.
+    const liveRounds = liveRoundsForJudge(competition, judge);
     const judgeRound =
       liveRounds.length === 1 ? liveRounds[0] : liveRounds.find((r) => r.id === judgeRoundId) || null;
     let body: React.ReactNode;
@@ -552,6 +570,7 @@ export const App: React.FC = () => {
               onBoothDetails={handleBoothDetails}
               competition={competition}
               hideBooths={hideBooths}
+              onSetUpEhFinale={handleSetUpEhFinale}
               grace={
                 // EH Round 1 grace period: PIN rounds with a close time set.
                 cloud.enabled &&

@@ -22,11 +22,15 @@ export const EH_GROUP = 'Round 1';
 export const EH_TITLE = 'Entrepreneurship Hackathon 2026-2027';
 export const EH_ROUND1_NAME = 'Round 1';
 // The header's date and location lines (the competition's date and location).
-export const EH_DATE = 'Round 1 judging: Wednesday, December 16, 2026 to Tuesday, January 5, 2027';
+export const EH_DATE = 'Wednesday, December 16, 2026 to Tuesday, January 5, 2027';
 export const EH_LOCATION = 'Virtual';
 // Round 2 keeps its categories; only the names change.
 export const EH_ROUND2_NAME = 'Round 2 - Top 10 Live Pitches';
 export const EH_ROUND2_RUBRIC_NAME = 'Top 10 Live Pitches Rubric';
+// EH Pitch Finale (Jan 27): Round 3, and the 100-point rubric Rounds 2 and 3
+// share with Round 1 ("Set up EH Rounds 2 and 3", storageService.setUpEhFinale).
+export const EH_ROUND3_NAME = 'Round 3 - Top 5 Live Pitches';
+export const EH_FINALE_RUBRIC_NAME = 'EH Finale Rubric (100 Points Total)';
 
 // The EH Round 1 rubric, 100 points. Each category's point definitions are
 // the official five bands split evenly over its points (25: 21-25 ... 1-5);
@@ -360,6 +364,7 @@ export interface EhUploadWrites {
 export const ehUploadWrites = (comp: Competition, plan: EhUploadPlan): EhUploadWrites => {
   const round1 = comp.rounds.find((r) => r.roundType === 'booth');
   if (!round1) throw new Error('The competition has no Round 1.');
+  const firstFinaleId = comp.rounds.find((r) => r.roundType === 'finale')?.id;
   const teams: Team[] = plan.teams.map((t) => ({ id: t.id, name: t.name, boothCategory: EH_GROUP, bonusPoints: 0 }));
   const judges: Judge[] = plan.judges.map((j) => ({ id: j.id, name: j.name, boothAssigned: EH_GROUP }));
   return {
@@ -372,11 +377,14 @@ export const ehUploadWrites = (comp: Competition, plan: EhUploadPlan): EhUploadW
         if (r.id === round1.id) {
           return { ...r, name: EH_ROUND1_NAME, rubric: EH_ROUND1_RUBRIC, boothCategories: [EH_GROUP], boothDetails: {} };
         }
-        if (r.roundType === 'finale') {
+        // The new teams replace the old: teams picked for a finale round go too.
+        const picked = r.teamIds ? { teamIds: [] } : {};
+        // Only the first finale round is Round 2; an EH Round 3 keeps its name.
+        if (r.id === firstFinaleId) {
           const points = r.rubric.criteria.reduce((a, c) => a + c.maxPoints, 0);
-          return { ...r, name: EH_ROUND2_NAME, rubric: { ...r.rubric, name: `${EH_ROUND2_RUBRIC_NAME} (${points} Points Total)` } };
+          return { ...r, ...picked, name: EH_ROUND2_NAME, rubric: { ...r.rubric, name: `${EH_ROUND2_RUBRIC_NAME} (${points} Points Total)` } };
         }
-        return r;
+        return r.roundType === 'finale' ? { ...r, ...picked } : r;
       }),
       teams,
       judges: [...comp.judges.filter((j) => j.roster === 'finale'), ...judges],

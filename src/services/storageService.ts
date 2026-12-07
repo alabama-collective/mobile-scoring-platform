@@ -14,6 +14,7 @@ import { computeTeamSummaries } from './scoring';
 import { nextVersion, scoresForRubric } from './judgeScores';
 import { isInRegion } from './regions';
 import { boothStandings, finaleRound, missingScores, teamHasRoundScores } from './finalists';
+import { EH_DATE, EH_FINALE_RUBRIC_NAME, EH_ROUND2_NAME, EH_ROUND3_NAME } from './ehUpload';
 
 // MSP-45: the shared database layer (services/cloud.ts) registers these hooks
 // so that local saves are also sent to Firebase. Without them (tests, or no
@@ -198,6 +199,34 @@ class StorageService {
     comp.rounds.push(created);
     this.saveCompetition(comp);
     return created;
+  }
+
+  // EH Pitch Finale ("Set up EH Rounds 2 and 3", staff). Round 2 (the first
+  // finale round, same id) and Round 3 (the second, added if missing) get a
+  // copy of Round 1's rubric, their names, and hand-picked teams (none yet;
+  // teams already picked are kept). Also sets the header's date line, which
+  // has no screen of its own. Only while both are drafts with no scores, so
+  // it never changes a round being judged. Pressing it again adds nothing.
+  setUpEhFinale(): { ok: true } | { ok: false; error: 'no-round-1' | 'not-draft' | 'has-scores' } {
+    const comp = this.getCompetition();
+    const round1 = comp.rounds.find((r) => r.roundType === 'booth');
+    if (!round1) return { ok: false, error: 'no-round-1' };
+    const [round2, round3] = comp.rounds.filter((r) => r.roundType === 'finale');
+    const existing = [round2, round3].filter((r): r is Round => !!r);
+    if (existing.some((r) => r.status !== 'draft' || r.isLocked)) return { ok: false, error: 'not-draft' };
+    if (existing.some((r) => this.roundHasScores(r.id))) return { ok: false, error: 'has-scores' };
+    const make = (id: string, name: string, old: Round | undefined): Round => {
+      const copy = this.cloneRound(round1, id, name);
+      return { ...copy, rubric: { ...copy.rubric, name: EH_FINALE_RUBRIC_NAME }, teamIds: old?.teamIds ?? [] };
+    };
+    const id3 = round3?.id ?? (comp.rounds.some((r) => r.id === 'round-3') ? `round-${Date.now()}` : 'round-3');
+    const r2 = make(round2?.id ?? `round-${Date.now()}-2`, EH_ROUND2_NAME, round2);
+    const r3 = make(id3, EH_ROUND3_NAME, round3);
+    const rounds = comp.rounds.map((r) => (r.id === round2?.id ? r2 : r.id === round3?.id ? r3 : r));
+    if (!round2) rounds.push(r2);
+    if (!round3) rounds.push(r3);
+    this.saveCompetition({ ...comp, date: EH_DATE, rounds });
+    return { ok: true };
   }
 
   setRoundStatus(roundId: string, status: 'draft' | 'live' | 'completed'): Competition {
