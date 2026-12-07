@@ -51,7 +51,7 @@ import { TeamEditor } from './components/TeamEditor';
 import { FinaleTimerPanel } from './components/FinaleTimer';
 import { FloorStatusPage } from './components/FloorStatusBoard';
 import { FloorSupportViewers } from './components/FloorSupportViewers';
-import { renameBooth, liveRoundsForJudge, finaleOpenBlocked, FINALE_OPEN_BLOCKED, setBoothDetails, boothLabel, boothsHidden, judgesToSignIn } from './services/booths';
+import { renameBooth, liveRoundsForJudge, finaleOpenBlocked, FINALE_OPEN_BLOCKED, otherFinaleOpen, otherFinaleOpenMessage, setBoothDetails, boothLabel, boothsHidden, judgesToSignIn } from './services/booths';
 import { RotateCcw, Calendar, MapPin, LogOut } from 'lucide-react';
 
 type Mode = 'start' | 'judge' | 'staff' | 'status';
@@ -191,6 +191,11 @@ export const App: React.FC = () => {
     // EH finale: never open a finale round while Round 1 (a PIN round) is open.
     if (status === 'live' && finaleOpenBlocked(competition, cloud.pinRounds, roundId)) {
       window.alert(FINALE_OPEN_BLOCKED);
+      return;
+    }
+    const alreadyOpen = status === 'live' ? otherFinaleOpen(competition, roundId) : undefined;
+    if (alreadyOpen) {
+      window.alert(otherFinaleOpenMessage(alreadyOpen));
       return;
     }
     const updatedComp = storageService.setRoundStatus(roundId, status);

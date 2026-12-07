@@ -147,3 +147,23 @@ describe('Finale phones: no Round 1 group name under the team', () => {
     expect(screen.getAllByText(new RegExp(booth)).length).toBeGreaterThan(0);
   });
 });
+
+import { otherFinaleOpen, otherFinaleOpenMessage } from '../services/booths';
+
+describe('Only one finale round open at a time', () => {
+  it('Round 3 cannot open while Round 2 is open; once Round 2 is closed it can', () => {
+    const comp = setUp(); // both finale rounds live in the helper
+    const r2open = { ...comp, rounds: comp.rounds.map((r) => (r.id === 'round-3' ? { ...r, status: 'draft' as const } : r)) };
+    expect(otherFinaleOpen(r2open, 'round-3')?.id).toBe('round-2');
+    expect(otherFinaleOpenMessage(otherFinaleOpen(r2open, 'round-3')!)).toMatch(/^Close ".*" first/);
+    const r2closed = { ...r2open, rounds: r2open.rounds.map((r) => (r.id === 'round-2' ? { ...r, status: 'completed' as const } : r)) };
+    expect(otherFinaleOpen(r2closed, 'round-3')).toBeUndefined();
+  });
+
+  it('never blocks Round 1, or a finale round that is already the open one', () => {
+    const comp = setUp();
+    expect(otherFinaleOpen(comp, 'round-1')).toBeUndefined();
+    const only2 = { ...comp, rounds: comp.rounds.map((r) => (r.id === 'round-3' ? { ...r, status: 'draft' as const } : r)) };
+    expect(otherFinaleOpen(only2, 'round-2')).toBeUndefined();
+  });
+});

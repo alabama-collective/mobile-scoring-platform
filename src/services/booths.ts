@@ -98,6 +98,17 @@ export const finaleOpenBlocked = (comp: Competition, pinRounds: Record<string, b
 export const FINALE_OPEN_BLOCKED =
   "Round 1 is open with PIN sign-in. Close Round 1 first: opening a finale round would sign every Round 1 judge's phone out of PIN sign-in.";
 
+// EH finale: one finale round open at a time, so judges on both panels
+// always land on the right round. Opening a finale round while another is
+// open is refused; Round 1 is never affected.
+export const otherFinaleOpen = (comp: Competition, roundId: string): Round | undefined =>
+  comp.rounds.find((r) => r.id === roundId)?.roundType === 'finale'
+    ? comp.rounds.find((r) => r.roundType === 'finale' && r.status === 'live' && r.id !== roundId)
+    : undefined;
+
+export const otherFinaleOpenMessage = (open: Round): string =>
+  `Close "${open.name}" first. Only one finale round can be open at a time.`;
+
 export const isJudgeExpected = (comp: Competition, round: Round | undefined, team: Team, judge: Judge): boolean =>
   judgesForTeam(comp, round, team).some((j) => j.id === judge.id);
 
