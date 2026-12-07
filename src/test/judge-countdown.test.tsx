@@ -218,6 +218,50 @@ describe('After the close time: scoring turns off for judges without grace', () 
     expect(form()).toBeDisabled();
   });
 
+  // EH Round 1 testing, step 3.4: a phone left open (asleep) across the close
+  // time. A sleeping phone pauses the 30-second check, so on waking the screen
+  // still looked open, sent the typing, and the database refused it.
+  // vi.setSystemTime moves the clock without running the 30-second check.
+  it('a phone that slept across the close time sends nothing typed after it, and shows closed straight away', () => {
+    vi.setSystemTime(ct('2027-01-05', '16:50'));
+    renderPortal();
+    expect(form()).not.toBeDisabled();
+    vi.setSystemTime(ct('2027-01-05', '17:30')); // woke up; the check has not run
+    fireEvent.change(scoreBoxes()[0], { target: { value: '7' } });
+    act(() => vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 10));
+    expect(saved).toHaveLength(0);
+    expect(box()).toHaveAttribute('data-tone', 'closed');
+    expect(form()).toBeDisabled();
+  });
+
+  it('typing just before the close, saved after it: dropped, never sent to be refused', () => {
+    vi.setSystemTime(ct('2027-01-05', '16:59'));
+    renderPortal();
+    fireEvent.change(scoreBoxes()[0], { target: { value: '7' } });
+    vi.setSystemTime(ct('2027-01-05', '17:00')); // the 2-second save comes due after the close
+    act(() => vi.advanceTimersByTime(AUTOSAVE_DELAY_MS + 10));
+    expect(saved).toHaveLength(0);
+  });
+
+  it('on waking (the screen shown again), the screen checks the close time at once', () => {
+    vi.setSystemTime(ct('2027-01-05', '16:50'));
+    renderPortal();
+    vi.setSystemTime(ct('2027-01-05', '17:30'));
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(box()).toHaveAttribute('data-tone', 'closed');
+    expect(form()).toBeDisabled();
+  });
+
+  it('a phone that slept, with grace: still saves after the close time', () => {
+    vi.setSystemTime(ct('2027-01-05', '16:50'));
+    renderPortal({ deadline: { closeAt: CLOSE_AT, graceUntil: GRACE } });
+    vi.setSystemTime(ct('2027-01-06', '09:00'));
+    typeAndWait();
+    expect(saved).toHaveLength(1);
+  });
+
   it('staff corrections stay as they are: the screen outside PIN rounds is never turned off', () => {
     vi.setSystemTime(ct('2027-01-06', '10:00'));
     renderPortal({ pinRound: false });

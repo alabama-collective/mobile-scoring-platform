@@ -196,14 +196,34 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   useEffect(() => {
     if (!closeAt) return undefined;
     const t = window.setInterval(() => setPhoneNow(Date.now()), 30000);
-    return () => window.clearInterval(t);
+    // A sleeping phone pauses the 30-second check: check again on waking.
+    const onShown = () => {
+      if (document.visibilityState !== 'hidden') setPhoneNow(Date.now());
+    };
+    document.addEventListener('visibilitychange', onShown);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', onShown);
+    };
   }, [closeAt]);
+  const closedAt = (nowMs: number) =>
+    !!closeAt &&
+    countdownFor({ closeAt, graceUntil: deadline?.graceUntil ?? null, nowMs: nowMs + clockOffsetMs }).tone === 'closed';
   const countdown = closeAt
     ? countdownFor({ closeAt, graceUntil: deadline?.graceUntil ?? null, nowMs: phoneNow + clockOffsetMs })
     : null;
   const scoringClosed = countdown?.tone === 'closed';
-  const closedRef = useRef(scoringClosed);
-  closedRef.current = scoringClosed;
+  // EH Round 1 testing, step 3.4: saving and typing check the clock at that
+  // moment, not at the last 30-second check, so a phone that slept across the
+  // close time never sends a score the database would refuse.
+  const closedRef = useRef<() => boolean>(() => false);
+  closedRef.current = () => {
+    if (scoringClosed) return true;
+    const now = Date.now();
+    if (!closedAt(now)) return false;
+    setPhoneNow(now); // show the closed screen straight away
+    return true;
+  };
 
   const effectiveJudgeId = lockedJudgeId ?? selectedJudgeId;
   const currentJudge = judges.find((j) => j.id === effectiveJudgeId) || judges[0];
@@ -216,6 +236,25 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   const selectedTeam = teams.find((t) => t.id === selectedTeamId) || teams[0];
   const currentTeamIndex = teams.findIndex((t) => t.id === selectedTeam?.id);
   const nextTeam = currentTeamIndex >= 0 && currentTeamIndex < teams.length - 1 ? teams[currentTeamIndex + 1] : null;
+
+  // The open team is scrolled into view in the team strip, centred where it
+  // can be. Only the strip scrolls, never the page.
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const stripButtons = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    const strip = stripRef.current;
+    const button = selectedTeam ? stripButtons.current.get(selectedTeam.id) : undefined;
+    if (!strip || !button) return;
+    const s = strip.getBoundingClientRect();
+    const b = button.getBoundingClientRect();
+    let left = strip.scrollLeft + (b.left - s.left) - (strip.clientWidth - b.width) / 2;
+    const most = strip.scrollWidth - strip.clientWidth;
+    if (most > 0) left = Math.min(left, most);
+    left = Math.max(0, Math.round(left));
+    if (left === strip.scrollLeft) return;
+    if (typeof strip.scrollTo === 'function') strip.scrollTo({ left, behavior: 'smooth' });
+    else strip.scrollLeft = left;
+  }, [selectedTeam?.id]);
 
   // Tab 4: the open team's entry, and the next one so switching is instant.
   const watchPitch = pitch?.watch;
@@ -304,7 +343,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
     // Scoring closed: nothing is sent (the database would refuse it).
-    if (closedRef.current) {
+    if (closedRef.current()) {
       changedRef.current = false;
       setWaiting(false);
       return;
@@ -349,7 +388,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   };
 
   const markChanged = () => {
-    if (!pinRound || closedRef.current) return;
+    if (!pinRound || closedRef.current()) return;
     changedRef.current = true;
     setWaiting(true);
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -824,7 +863,12 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         )}
 
         {/* Horizontal Quick-Select Team Strip with Submission Status */}
-        <div className="pt-2 flex items-center justify-start sm:justify-center space-x-1 overflow-x-auto pb-1">
+        {/* EH Round 1 testing, step 4.7: the scroll area never centres its
+            row. Centring a row wider than the screen pushes the first teams
+            past the left edge, where Chrome and Firefox can't scroll. The row
+            inside centres itself with auto margins only when it fits. */}
+        <div ref={stripRef} role="group" aria-label="Teams" className="pt-2 overflow-x-auto pb-1">
+          <div className="flex items-center w-max mx-auto space-x-1">
           {teams.map((t, idx) => {
             const hasScored = myScored.some((s) => s.teamId === t.id);
             const isSelected = t.id === selectedTeam.id;
@@ -832,6 +876,11 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
             return (
               <button
                 key={t.id}
+                ref={(el) => {
+                  if (el) stripButtons.current.set(t.id, el);
+                  else stripButtons.current.delete(t.id);
+                }}
+                aria-current={isSelected ? 'true' : undefined}
                 onClick={() => goToTeam(t.id)}
                 className={`px-2.5 py-1 text-xs rounded-xs font-semibold whitespace-nowrap transition-colors flex items-center space-x-1 shrink-0 ${
                   isSelected
@@ -846,6 +895,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
               </button>
             );
           })}
+          </div>
         </div>
       </div>
 
