@@ -69,6 +69,7 @@ We're merging early instead of using a separate test site. Read all four section
 3. **Clean up what the reset doesn't touch.** It leaves the new EH data. In the Firebase console (project `tac-mobile-scoring`, Firestore Database):
    - **Delete these collections:** `pinAttempts` and `judgeSessions`. Only the console can do this, because no rule lets staff delete them from the app.
    - **Delete these too:** `entries`, `entriesPrivate`, and `rounds` → Round 1 → `judges` (the practice PINs). The real upload would replace them anyway, but this means no practice data sits there in between.
+   - **If you practised the finale with PINs:** also delete `rounds` → Round 2 → `judges` and `rounds` → Round 3 → `judges`, and turn "PIN sign-in for this round" off on the Round 2 and Round 3 tabs. Real finale PINs are set after Round 1 (section 5).
    - **On the Round 1 record under `rounds`:** delete `graceUntil`, and check `closeAt` is Jan 5, 5:00 PM CT (2027-01-05 23:00 UTC). If it isn't, fix it on the admin page.
    - **Keep:** `pinRounds`, `rubricLimits` and `round1Sections`. The real upload and opening the round rewrite them.
 4. **Clear every test phone and laptop.** Tap "Not you?" or Sign out, or clear the site's data. Sign out removes the judge's PIN-round scores and any kept "Changed on your other device" typing (`tac-score-conflicts`) from the device.
@@ -96,8 +97,8 @@ We're merging early instead of using a separate test site. Read all four section
 3. **Merge the pull request** into `main`. GitHub Pages redeploys within a few minutes. Hard-refresh every device that will be used.
 4. **Practice:** reset, upload the practice sheet, test (section 2).
 5. **Clean up** as in section 3.
-6. **Real upload by Dec 16.** Check it with the round in Draft; the PIN screen already keeps out anyone without a PIN.
-7. **Open Round 1 on Dec 18.**
+6. **Real upload on Dec 16.** Check it with the round in Draft; the PIN screen already keeps out anyone without a PIN.
+7. **Set up the finale rounds and open Round 1 on Dec 16** (section 5).
 
 **A lost or borrowed device:** on the admin page, next to the judge's Unlock, use **Sign out everywhere**. It shows how many devices the judge is signed in on, asks to confirm, and signs them out on all of them. Anything not yet saved on those devices is lost. The judge signs in again with their PIN. For practice clean-up, `judgeSessions` is still deleted in the console (section 3).
 
@@ -106,3 +107,60 @@ We're merging early instead of using a separate test site. Read all four section
 ## Export files and Git
 
 `npm run scores:export`, `scores:clear` and `competition:reset` write three files to the `--out` folder: `results_*.csv`, `scores-by-judge_*.csv` and `full-backup_*.json`. `.gitignore` ignores all three names in any folder, and also any `exports/` folder, so they can't be committed by mistake even if saved inside the project.
+
+## 5. Running the EH finale
+
+Step by step, for one person running it alone. "Admin page" is the staff page (Coordinator Admin); "Live Results" is the tab next to it. Rounds are picked with the round buttons at the top of the admin page; Live Results shows the round picked there.
+
+**Never open two rounds at once.** The app refuses to open Round 2 while Round 1 is open, and Round 3 while Round 2 is open.
+
+### Dec 16: before Round 1 judging starts
+
+1. Export, then reset (type RESET), then the real upload, with `--check` first (sections 3 and 4).
+2. On the admin page, Round 1: check "PIN sign-in for this round" is on and "Scores due" is Jan 5, 2027, 5:00 PM CT.
+3. Press **Set up EH Rounds 2 and 3**, then OK. Rounds 2 and 3 appear as Draft, each with the same 100-point rubric as Round 1. The header date line reads "Wednesday, December 16, 2026 to Tuesday, January 5, 2027".
+4. Round 1: press **Open Round (LIVE)**, then OK. Don't open Round 2 or Round 3.
+5. Check on one phone: the judge link, "I'm a judge", your test judge's name, the PIN. You should see the teams. Sign out.
+
+### Jan 6 to 7: close Round 1 and choose the Top 10
+
+1. Scoring stopped by itself at 5:00 PM CT on Jan 5.
+2. **Live Results** (Round 1): check every team has a score from every judge. A team's total is the sum of its judges' scores, so a missing score puts it lower. Chase missing scores now.
+3. A judge who needs more time: admin page, Round 1, the yellow **Grace period** button. This only works before step 4.
+4. Admin page, Round 1: press **Close Round**. Judges can no longer save, and any grace period ends.
+5. **Live Results** → **Review & Confirm Results**. Type your name. Press **Confirm Official Results**. If scores are missing, type the reason and the button reads **Confirm anyway, with this reason**. If two teams tie for the top score it asks you to pick one: pick either, it changes nothing for the finale.
+6. Keep a record: **Print** on Live Results (save as PDF), or the export if it is set up on your computer.
+7. Admin page, **Round 2 - Top 10 Pitch and Demo**: under **Teams in Round 2 - Top 10 Pitch and Demo**, tick 10 teams from the list (highest Round 1 total first) until it says **10 teams chosen**. Equal totals show as equal scores: you decide. Don't open Round 2.
+
+### By Jan 20: finale judges and their PINs
+
+1. **Judge Roster** → **Finale judges**: for each judge, type their name, tick the round(s) they judge (Round 2, Round 3 or both), press **Add**. 3 to 5 judges per round.
+2. Admin page, **Round 2** tab, **Judge PINs (Round 2 - …)**:
+   - Turn on **PIN sign-in for this round**.
+   - For each judge listed, type a 4-digit PIN in **New PIN** and press **Save PIN**. Use a different PIN for each judge.
+   - "N of N judges have a PIN" should count every judge.
+3. Do the same on the **Round 3** tab. A judge on both panels can have the same PIN on both.
+4. Send each judge their PIN on its own, privately (press **Show PINs** to see them, then **Hide PINs**). Never in a group message. Send the judge link with it, and tell them: "On Jan 27, open the link, tap I'm a judge, tap your name, enter your PIN."
+5. A judge added later: tick them on the Judge Roster, then give them a PIN on the round's tab. A judge who can't come: untick them; they disappear from that round's sign-in list.
+
+### Jan 27: Round 2
+
+1. Judges can sign in from the morning, before the round opens. They see "No round is open for scoring right now" until you open it; the screen changes by itself.
+2. Admin page, Round 2: press **Open Round (LIVE)**, then OK.
+3. For each team, the timer panel (admin page or Live Results): **Start 5:00**. **Stop** pauses, **Resume** carries on, **Reset** clears it for the next team.
+4. **Problems on the day** (Round 2's tab, Judge PINs):
+   - "Locked" next to a judge (5 wrong PINs): press **Unlock**, then they enter the PIN again.
+   - A judge forgot their PIN: **Show PINs**, tell them privately, **Hide PINs**.
+   - A lost or borrowed phone: **Sign out everywhere** next to the judge, then they sign in on another phone with the PIN. Their saved scores are kept.
+5. After the last team: check Live Results until every score is in.
+6. Admin page, Round 2: press **Close Round**. Then **Live Results** → **Review & Confirm Results** → your name → Confirm. Round 2 shows ranks only, no places.
+
+### Jan 27: Round 3
+
+1. Admin page, **Round 3 - Top 5 Pitch Finale**: under **Teams in Round 3…**, tick 5 teams (the list is in Round 2 order) until it says **5 teams chosen**.
+2. Judges' phones go back to the sign-in list by themselves. Round 3 judges enter their PIN again (also judges who were on Round 2).
+3. Round 3: press **Open Round (LIVE)**.
+4. The timer shows **Resume** from Round 2: press **Reset**, then **Start 3:00** for each team, **Reset** between teams.
+5. When every score is in: Round 3, **Close Round**.
+6. **Live Results** shows "1st Place" and the sign-off summary lists 1st, 2nd and 3rd, from Round 3 scores only. If two teams have the same total, the app doesn't break the tie: staff decide. Confirm with your name, and print.
+
