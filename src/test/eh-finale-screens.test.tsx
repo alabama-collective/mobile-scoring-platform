@@ -125,3 +125,25 @@ describe('A finale round cannot open while a PIN round is open (it would turn PI
     expect(finaleOpenBlocked(live, { 'round-1': true }, 'round-1')).toBe(false); // Round 1 itself
   });
 });
+
+describe('Finale phones: no Round 1 group name under the team', () => {
+  it('a hand-picked finale round shows the team without its Round 1 group', () => {
+    const comp = setUp();
+    const group = comp.teams[0].boothCategory;
+    portal(comp, 'round-3', 'judge-7');
+    expect(screen.queryByText(group)).not.toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(`^${group} ·`))).not.toBeInTheDocument();
+  });
+
+  it('Magic City Classic finale (not hand-picked): the booth still shows, as before', () => {
+    const c = storageService.getCompetition();
+    const booth = c.teams[0].boothCategory;
+    const comp: Competition = {
+      ...c,
+      rounds: c.rounds.map((r) => (r.roundType === 'finale' ? { ...r, status: 'live' as const, finalists: { [booth]: c.teams[0].id } } : r)),
+    };
+    storageService.saveCompetition(comp);
+    portal(comp, 'round-2', 'judge-6');
+    expect(screen.getAllByText(new RegExp(booth)).length).toBeGreaterThan(0);
+  });
+});

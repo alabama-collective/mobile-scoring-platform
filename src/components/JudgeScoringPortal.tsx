@@ -225,6 +225,10 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
     return true;
   };
 
+  // EH finale (hand-picked teams): the team's Round 1 group ("Round 1") means
+  // nothing here, so it isn't shown. Booths still show everywhere else.
+  const showGroup = !(activeRound.roundType === 'finale' && activeRound.teamIds);
+
   const effectiveJudgeId = lockedJudgeId ?? selectedJudgeId;
   // EH finale: a judge signed in to a finale round that isn't on its panel is
   // never quietly scored as the panel's first judge.
@@ -812,7 +816,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
                     <span className="text-xs font-semibold text-white block">
                       {team.name}
                     </span>
-                    <span className="text-[10px] text-tac-stone-400">{team.boothCategory}</span>
+                    {showGroup && <span className="text-[10px] text-tac-stone-400">{team.boothCategory}</span>}
                   </div>
                   {sub && !isSubmittedScore(sub) ? (
                     <span className="px-1.5 py-0.5 bg-tac-gold-950 text-tac-gold-300 border border-tac-gold-800 text-[10px] rounded-xs font-semibold">
@@ -861,7 +865,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
         </h1>
 
         <div className="flex items-center justify-center space-x-2 text-xs text-tac-stone-300 font-light">
-          <span>{selectedTeam ? boothLabel(competition, selectedTeam.boothCategory) : ''}</span>
+          <span>{selectedTeam && showGroup ? boothLabel(competition, selectedTeam.boothCategory) : ''}</span>
         </div>
 
         {/* Story F: the staff-controlled finale timer. Round 1 has none. */}
