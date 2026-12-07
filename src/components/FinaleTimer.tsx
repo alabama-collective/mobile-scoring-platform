@@ -4,11 +4,14 @@ import {
   formatClock,
   resetFinaleTimer,
   startFinaleTimer,
+  startFinaleTimerFor,
   stopFinaleTimer,
   useFinaleTimer,
 } from '../services/finaleTimer';
 
 // Story F: the staff controls. Shown only while the finale is live.
+// EH Pitch Finale: Start 5:00 or Start 3:00; Resume after a Stop.
+const PRESETS = [5, 3];
 export const FinaleTimerPanel: React.FC = () => {
   const { status, remainingMs, timeUp } = useFinaleTimer();
   return (
@@ -16,7 +19,7 @@ export const FinaleTimerPanel: React.FC = () => {
       <div className="flex items-center gap-3">
         <Timer className="w-6 h-6 text-tac-gold-500" />
         <div>
-          <h3 className="font-display font-bold text-sm text-tac-stone-100 uppercase tracking-wider">Finale timer (3 minutes)</h3>
+          <h3 className="font-display font-bold text-sm text-tac-stone-100 uppercase tracking-wider">Finale timer</h3>
           <p className="text-xs text-tac-stone-400">Every finale judge sees this countdown. Judges cannot control it.</p>
         </div>
       </div>
@@ -35,14 +38,24 @@ export const FinaleTimerPanel: React.FC = () => {
           >
             <Square className="w-3.5 h-3.5" /> Stop
           </button>
-        ) : (
+        ) : status === 'stopped' && !timeUp ? (
           <button
             onClick={startFinaleTimer}
-            disabled={timeUp}
-            className="flex items-center gap-1.5 px-4 py-2 bg-tac-gold-700 hover:bg-tac-gold-600 disabled:opacity-40 text-tac-ink-900 font-bold text-xs rounded-xs"
+            className="flex items-center gap-1.5 px-4 py-2 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-bold text-xs rounded-xs"
           >
-            <Play className="w-3.5 h-3.5" /> {status === 'stopped' && !timeUp ? 'Resume' : 'Start'}
+            <Play className="w-3.5 h-3.5" /> Resume
           </button>
+        ) : (
+          PRESETS.map((min) => (
+            <button
+              key={min}
+              onClick={() => startFinaleTimerFor(min * 60 * 1000)}
+              disabled={timeUp}
+              className="flex items-center gap-1.5 px-4 py-2 bg-tac-gold-700 hover:bg-tac-gold-600 disabled:opacity-40 text-tac-ink-900 font-bold text-xs rounded-xs"
+            >
+              <Play className="w-3.5 h-3.5" /> Start {min}:00
+            </button>
+          ))
         )}
         <button
           onClick={resetFinaleTimer}

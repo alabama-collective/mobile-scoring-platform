@@ -88,14 +88,14 @@ describe('Story F: finale timer', () => {
   it('staff get the controls only while the finale is live', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /^Staff$/ }));
-    expect(screen.queryByText('Finale timer (3 minutes)')).toBeNull();
+    expect(screen.queryByText('Finale timer')).toBeNull();
     window.confirm = () => true;
     fireEvent.click(screen.getByRole('button', { name: /Round 2: Pitch Finale/ }));
     fireEvent.click(screen.getByRole('button', { name: /Open Round \(LIVE\)/ }));
-    expect(screen.getByText('Finale timer (3 minutes)')).toBeInTheDocument(); // on Admin
+    expect(screen.getByText('Finale timer')).toBeInTheDocument(); // on Admin
     fireEvent.click(screen.getByRole('button', { name: /Live Results/ }));
-    expect(screen.getByText('Finale timer (3 minutes)')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^\s*Start$/ }));
+    expect(screen.getByText('Finale timer')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^\s*Start 3:00$/ }));
     act(() => vi.advanceTimersByTime(10000));
     expect(screen.getByLabelText('Finale time left').textContent).toBe('2:50');
     fireEvent.click(screen.getByRole('button', { name: /^\s*Stop$/ }));
