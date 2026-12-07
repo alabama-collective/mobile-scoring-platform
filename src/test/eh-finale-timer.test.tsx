@@ -3,8 +3,8 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import { FinaleTimerPanel } from '../components/FinaleTimer';
 import { applyFinaleTimer, getFinaleTimer, remainingAt, startFinaleTimerFor } from '../services/finaleTimer';
 
-// EH Pitch Finale: Round 2 pitches and demos get 5 minutes, Round 3 pitches
-// 3 minutes. Staff start either from the timer panel; Stop, Resume and
+// EH Pitch Finale: in Rounds 2 and 3 each team gets 5 minutes to pitch, then
+// 3 minutes of Q&A. Staff start either from the timer panel; Stop, Resume and
 // Reset work as before.
 
 beforeEach(() => {

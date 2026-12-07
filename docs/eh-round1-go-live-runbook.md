@@ -147,7 +147,11 @@ Step by step, for one person running it alone. "Admin page" is the staff page (C
 
 1. Judges can sign in from the morning, before the round opens. They see "No round is open for scoring right now" until you open it; the screen changes by itself.
 2. Admin page, Round 2: press **Open Round (LIVE)**, then OK.
-3. For each team, the timer panel (admin page or Live Results): **Start 5:00**. **Stop** pauses, **Resume** carries on, **Reset** clears it for the next team.
+3. For each team, on the timer panel (admin page or Live Results):
+   - Pitch: **Start 5:00**.
+   - Q&A: **Reset**, then **Start 3:00**.
+   - Then **Reset** for the next team.
+   - **Stop** pauses, **Resume** carries on.
 4. **Problems on the day** (Round 2's tab, Judge PINs):
    - "Locked" next to a judge (5 wrong PINs): press **Unlock**, then they enter the PIN again.
    - A judge forgot their PIN: **Show PINs**, tell them privately, **Hide PINs**.
@@ -160,7 +164,7 @@ Step by step, for one person running it alone. "Admin page" is the staff page (C
 1. Admin page, **Round 3 - Top 5 Pitch Finale**: under **Teams in Round 3…**, tick 5 teams (the list is in Round 2 order) until it says **5 teams chosen**.
 2. Judges' phones go back to the sign-in list by themselves. Round 3 judges enter their PIN again (also judges who were on Round 2).
 3. Round 3: press **Open Round (LIVE)**.
-4. The timer shows **Resume** from Round 2: press **Reset**, then **Start 3:00** for each team, **Reset** between teams.
+4. The timer may show **Resume** from Round 2: press **Reset** first. Then for each team, as in Round 2: **Start 5:00** for the pitch, **Reset** and **Start 3:00** for Q&A, then **Reset** for the next team.
 5. When every score is in: Round 3, **Close Round**.
 6. **Live Results** shows "1st Place" and the sign-off summary lists 1st, 2nd and 3rd, from Round 3 scores only. If two teams have the same total, the app doesn't break the tie: staff decide. Confirm with your name, and print.
 

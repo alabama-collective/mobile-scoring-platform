@@ -78,7 +78,7 @@ export const startFinaleTimer = () => {
   commit({ status: 'running', remainingMs: from, startedAtMs: Date.now() });
 };
 // EH Pitch Finale presets: a fresh countdown of the time given (5:00 for
-// Round 2's pitch and demo, 3:00 for Round 3). No effect while running.
+// each team's pitch, 3:00 for its Q&A, in Rounds 2 and 3). No effect while running.
 export const startFinaleTimerFor = (ms: number) => {
   if (timer.status === 'running') return;
   commit({ status: 'running', remainingMs: ms, startedAtMs: Date.now() });
