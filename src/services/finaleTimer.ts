@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-// Steph's story F (Oct 14, fixed at 3 minutes on Oct 16): a finale timer that
+// Story F (Oct 14, fixed at 3 minutes on Oct 16): a finale timer that
 // only staff control (Start, Stop, Reset). Every finale judge's screen shows
 // it within a second or two. At zero judges see "Time is up." and can still
 // submit. Round 1 has no timer.

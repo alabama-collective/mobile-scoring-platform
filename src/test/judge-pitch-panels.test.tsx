@@ -9,7 +9,7 @@ import { INITIAL_COMPETITION } from '../data/seedData';
 import type { CloudState } from '../services/cloud';
 import type { EhEntry } from '../services/pitchVideo';
 
-// Tab 4 boxes 3 and 4, Steph's Canva laptop layout (Session 3), PIN rounds:
+// Tab 4 boxes 3 and 4, TAC PM's Canva laptop layout (Session 3), PIN rounds:
 // a full-width Rubric band with the score boxes and Submit; below it the
 // Pitch video top-left at half width; the written summary as cards, the
 // challenge first, the first cards to the right of the video and the rest in

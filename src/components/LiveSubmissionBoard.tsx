@@ -730,7 +730,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                   required
                   value={signerName}
                   onChange={(e) => setSignerName(e.target.value)}
-                  placeholder="Type your full name"
+                  placeholder="Type TAC PM"
                   autoComplete="off"
                   aria-label="Sign-off staff name"
                   className="w-full bg-tac-ink-950 border border-tac-ink-700 rounded-xs px-3 py-2 text-xs text-white focus:outline-none focus:border-tac-gold-700"
@@ -741,7 +741,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                 <span className="font-bold text-tac-stone-200 block">Verification Summary:</span>
                 <p>• {summaries.length} competing teams scored</p>
                 {activeRound.roundType === 'booth' ? (
-                  // Charisse walkthrough check, Oct 23: a tied booth names no winner until staff pick one.
+                  // TAC PM walkthrough check, Oct 23: a tied booth names no winner until staff pick one.
                   standings.map((st) => {
                     const pickedId = st.tied ? tieWinners[st.booth] ?? activeRound.boothWinners?.[st.booth] : st.leaders[0]?.team.id;
                     const winner = st.leaders.find((l) => l.team.id === pickedId);
@@ -797,7 +797,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                   </fieldset>
                 ))}
 
-              {/* The confirm guard (approved by Steph, Oct 14) */}
+              {/* The confirm guard (approved by TAC PM, Oct 14) */}
               {missing > 0 && (
                 <div className="bg-red-950/40 p-3 rounded-xs border border-red-700 text-xs space-y-2">
                   <p className="text-red-200">
@@ -808,7 +808,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                     aria-label="Reason for confirming with scores missing"
                     value={confirmReason}
                     onChange={(e) => setConfirmReason(e.target.value)}
-                    placeholder="For example: a judge left early, and Steph approved."
+                    placeholder="For example: a judge left early, and TAC PM approved."
                     className="w-full bg-tac-ink-950 border border-tac-ink-700 rounded-xs px-3 py-2 text-xs text-white focus:outline-none focus:border-tac-gold-700"
                     rows={2}
                   />

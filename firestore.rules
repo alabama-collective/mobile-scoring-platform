@@ -9,7 +9,7 @@ rules_version = '2';
 // - Judges: an automatic anonymous sign in on their phone. They may read the
 //   competition, and save or change only their own scores while the round is
 //   live. They cannot delete scores or read other judges' scores.
-// - Floor support viewers (Steph, Oct 20): their own Google account, on the
+// - Floor support viewers (TAC PM, Oct 20): their own Google account, on the
 //   approved list that staff keep. They may read which scores are in, never
 //   the scores themselves. "round1" viewers see Round 1 only; "all" viewers
 //   also see the finale. They cannot change anything.

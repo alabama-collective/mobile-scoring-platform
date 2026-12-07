@@ -2,7 +2,7 @@ import type { Competition, Judge, Round, Team } from '../types';
 import { boothDetails, boothLabel, boothList, judgesForTeam } from './booths';
 import { teamsInRound } from './finalists';
 
-// Floor support status board (Steph, Oct 20): which scores are in, booth by
+// Floor support status board (TAC PM, Oct 20): which scores are in, booth by
 // booth, without any score. Booths still waiting on a score come first, so the
 // floor team knows where to walk.
 

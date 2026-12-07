@@ -1,7 +1,7 @@
 import type { BoothDetails, Competition, Judge, Round, Team } from '../types';
 import { teamsInRound } from './finalists';
 
-// MSP-47, MSP-38, MSP-48 and Steph's stories B, C and D: who judges what.
+// MSP-47, MSP-38, MSP-48 and Stories B, C and D: who judges what.
 // Round 1 has booths. Each Round 1 judge has one booth and scores only the
 // teams in it. The finale has its own judge list, with no booth.
 
@@ -27,7 +27,7 @@ export const isFinaleJudge = (judge: Judge): boolean => judge.roster === 'finale
 export const onFinalePanel = (judge: Judge, round: Round): boolean =>
   isFinaleJudge(judge) && (!judge.roundIds || judge.roundIds.includes(round.id));
 
-// Steph, Oct 20: booths are named "Booth 1" to "Booth 10", with the category
+// TAC PM, Oct 20: booths are named "Booth 1" to "Booth 10", with the category
 // and the location (for example "Level 2, Bay 14") as separate fields.
 export const boothDetails = (comp: Competition, booth: string): BoothDetails =>
   comp.rounds.find((r) => r.roundType === 'booth')?.boothDetails?.[booth] ?? {};

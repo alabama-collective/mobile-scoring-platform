@@ -5,10 +5,11 @@ import { staffWatchStatus, useCloudState, viewerSignIn, viewerSignOut } from '..
 import { boardRound, roundStatus, VIEWER_SCOPE_LABEL, type StatusMark, type ViewerScope } from '../services/floorStatus';
 import { boothsHidden } from '../services/booths';
 import { reloadOnNewVersion } from '../services/appUpdate';
+import { TacEmail } from './JudgeShell';
 
 const BRAND = `${import.meta.env.BASE_URL}brand/`;
 
-// Floor support status board (Steph, Oct 20). The floor team signs in with
+// Floor support status board (TAC PM, Oct 20). The floor team signs in with
 // their own Google account and sees which scores are in, never the scores.
 // Booths still waiting on a score come first, with where they are and which
 // judge still owes a score.
@@ -43,7 +44,7 @@ export const FloorSignIn: React.FC<{ onSignIn: () => void; message?: string; bus
     <h2 className="font-display font-bold text-lg text-white">Floor support status</h2>
     {/* Before sign-in the page can't be sure which event it is, so this works for both. */}
     <p className="text-sm text-tac-stone-300">
-      Sign in with the Google account Steph approved. You will see which scores are in and which judges still owe one, never the scores.
+      Sign in with the Google account TAC PM approved. You will see which scores are in and which judges still owe one, never the scores.
     </p>
     <button
       onClick={onSignIn}
@@ -65,7 +66,7 @@ export const FloorNotApproved: React.FC<{ email: string; onSignOut: () => void }
     <AlertTriangle className="w-8 h-8 text-amber-400 mx-auto" />
     <h2 className="font-display font-bold text-lg text-white">This account is not on the floor support list</h2>
     <p className="text-sm text-tac-stone-300">
-      You are signed in as <strong className="text-white break-all">{email}</strong>. Ask Steph or Damian to add this address, then
+      You are signed in as <strong className="text-white break-all">{email}</strong>. Email <TacEmail /> to add this address, then
       this page opens by itself. If you have another Google account, sign out and use that one.
     </p>
     <button onClick={onSignOut} className="text-sm text-tac-gold-400 underline underline-offset-2">

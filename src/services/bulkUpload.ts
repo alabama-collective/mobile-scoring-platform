@@ -1,7 +1,7 @@
 import type { BoothDetails, Competition, Judge, Team } from '../types';
 import { ALL_SCHOOLS, regionForSchool } from './regions';
 
-// Steph, Oct 26: load the booths, teams and Round 1 judges from the bulk
+// TAC PM, Oct 26: load the booths, teams and Round 1 judges from the bulk
 // upload sheet (tabs Booths, Teams and Round 1 Judges). Every problem is
 // listed, and nothing is created unless the sheet is clean. The Check and
 // Schools tabs are for staff only and are not read. Finale judges and floor
@@ -29,10 +29,10 @@ export const MAX_JUDGES_PER_BOOTH = 2;
 export const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 export const headerKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 // Words in brackets do not count, so "Judge name (as shown in the app)" is
-// "Judge name" (Steph, Oct 27).
+// "Judge name" (TAC PM, Oct 27).
 export const columnKey = (s: string) => headerKey(s.replace(/\([^)]*\)/g, ''));
 
-// Some sheets call START "Track 1" (Steph, Oct 27).
+// Some sheets call START "Track 1" (TAC PM, Oct 27).
 const TRACKS: Record<string, string> = { start: 'START', track1: 'START', track2: 'Track 2' };
 const trackOf = (s: string) => TRACKS[headerKey(s)];
 

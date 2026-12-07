@@ -37,7 +37,7 @@ export interface Judge {
   name: string;
   email?: string;
   boothAssigned?: string;       // MSP-38: Round 1 booth, picked from the booth list
-  roster?: JudgeRoster;         // Steph's story D: Round 1 judge (default) or finale judge
+  roster?: JudgeRoster;         // Story D: Round 1 judge (default) or finale judge
   roundIds?: string[];          // EH finale: the finale rounds on this judge's panel (none set = every finale round)
 }
 
@@ -104,7 +104,7 @@ export interface Round {
   rubric: Rubric;
   isLocked: boolean;            // MSP-32: Locked when status is 'live'
   boothCategories?: string[];   // MSP-47: the booth list for Round 1 (staff add, rename, remove), e.g. "Booth 1"
-  boothDetails?: Record<string, BoothDetails>; // Steph, Oct 20: each booth's category and location
+  boothDetails?: Record<string, BoothDetails>; // TAC PM, Oct 20: each booth's category and location
   isResultsFinalized?: boolean; // MSP-34: Results confirmed by staff
   finalizedAt?: string;
   finalizedBy?: string;

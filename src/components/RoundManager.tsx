@@ -481,7 +481,7 @@ export const RoundManager: React.FC<RoundManagerProps> = ({
                     </span>
                     )}
                     </div>
-                    {/* Steph, Oct 20: category and location are separate fields */}
+                    {/* TAC PM, Oct 20: category and location are separate fields */}
                     {onBoothDetails && competition && (
                       <BoothDetailInputs
                         booth={category}

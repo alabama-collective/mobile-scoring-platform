@@ -4,7 +4,7 @@
 //   npm run scores:clear  -- --out "G:\Shared drives\TAC\Pilot results"
 //   npm run competition:reset -- --out "G:\Shared drives\TAC\Pilot results"
 //
-// Clear deletes the scores and keeps booths, teams and judges. Reset (Steph,
+// Clear deletes the scores and keeps booths, teams and judges. Reset (TAC PM,
 // Oct 20) empties the competition: no booths, teams, judges or scores. It keeps
 // the rubric and the floor support viewer list. Both export first.
 //

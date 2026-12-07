@@ -177,9 +177,9 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
   clockOffsetMs = 0,
   pitch,
 }) => {
-  // Tab 4 (Steph's Canva layout): laptop or narrow screen, PIN rounds only.
+  // Tab 4 (TAC PM's Canva layout): laptop or narrow screen, PIN rounds only.
   const wide = useWideScreen() && pinRound;
-  // Steph's story D: the Round 1 judge list for Round 1, the finale list for the finale.
+  // Story D: the Round 1 judge list for Round 1, the finale list for the finale.
   const judges = judgesForRound(competition, activeRound);
 
   // Active Judge state
@@ -514,7 +514,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
 
   const maxPossible = activeRound.rubric.criteria.reduce((acc, c) => acc + c.maxPoints, 0);
 
-  // Steph, Oct 20: judges never see the Give Classic bonus, a school or a
+  // TAC PM, Oct 20: judges never see the Give Classic bonus, a school or a
   // region. The judge's total is their own score only; staff screens add the
   // bonus once per team.
   const finalTally = rawTotal;
@@ -602,7 +602,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
     markChanged();
   };
   const keepSavedScore = () => clearConflict(openSubId);
-  // Approved by Steph (Oct 13): a refused score must never look like a success.
+  // Approved by TAC PM (Oct 13): a refused score must never look like a success.
   const refused = cloud.enabled && sendState === 'failed';
   const changedSinceSubmit =
     !!submittedScores &&
@@ -1010,7 +1010,7 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
           )}
         </p>
       )}
-      {/* PIN rounds (Steph's Canva layout): a full-width "Rubric" band with
+      {/* PIN rounds (TAC PM's Canva layout): a full-width "Rubric" band with
           the score box for every category, compact enough to be one band on
           a laptop, and Submit in it. Other rounds keep today's form. */}
       <form

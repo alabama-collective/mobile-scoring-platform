@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { storageService } from '../services/storageService';
 
-// Steph, Oct 21: a phone already signed in as staff opens the status link and
+// TAC PM, Oct 21: a phone already signed in as staff opens the status link and
 // should see the board, not a Google sign in.
 const staffWatchStatus = vi.fn();
 vi.mock('../services/cloud', () => ({

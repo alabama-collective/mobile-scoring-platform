@@ -1,6 +1,6 @@
 import type { Competition, JudgeScoreSubmission, Round, Team, TeamScoreSummary } from '../types';
 
-// Steph's story A (Oct 14): when staff confirm Round 1, the top team in each
+// Story A (Oct 14): when staff confirm Round 1, the top team in each
 // booth (its score with the Give Classic bonus) is that booth's winner and goes
 // to the finale automatically. Ties are flagged and staff pick. If a winner
 // cannot compete, staff swap in that booth's runner-up. Staff never upload

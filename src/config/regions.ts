@@ -4,7 +4,7 @@
 // merge the change. Every school dropdown and every region calculation in the
 // app uses this list, so no other file needs changing.
 //
-// List from Steph, Oct 8 2026: 7 schools in each region.
+// List from TAC PM, Oct 8 2026: 7 schools in each region.
 export const REGIONS: Record<string, string[]> = {
   'North Region': [
     'Alabama A&M University',

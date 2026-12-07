@@ -13,7 +13,7 @@ import {
 } from '../services/finaleTimer';
 import { allTeamsInFinale } from './helpers';
 
-// Steph's story F: a 3-minute finale timer that only staff control.
+// Story F: a 3-minute finale timer that only staff control.
 describe('Story F: finale timer', () => {
   beforeEach(() => {
     localStorage.clear();

@@ -4,7 +4,7 @@ import { embedUrl, summaryCards, youtubeId, type EhEntry, type SummaryCard } fro
 import type { Round1Section } from '../services/ehUpload';
 import { TAC_INBOX, TacEmail } from './JudgeShell';
 
-// EH Round 1 judge screen, below the Rubric band (Steph's Canva laptop
+// EH Round 1 judge screen, below the Rubric band (TAC PM's Canva laptop
 // layout, Session 3):
 // - Laptop: the "Pitch video" top-left, about half the width. The written
 //   summary is cards, the challenge first, then each section in

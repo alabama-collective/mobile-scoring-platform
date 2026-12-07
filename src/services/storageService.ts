@@ -506,7 +506,7 @@ class StorageService {
     return computeTeamSummaries(comp, round, allSubs);
   }
 
-  // MSP-34 with Steph's story A and the confirm guard.
+  // MSP-34 with Story A and the confirm guard.
   // - Missing scores block confirming, unless staff give a reason.
   // - Round 1: each booth's top team (with the bonus) is its winner and goes to
   //   the finale. A tie for first needs staff to pick the winner.

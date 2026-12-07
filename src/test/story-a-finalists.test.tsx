@@ -5,7 +5,7 @@ import { storageService } from '../services/storageService';
 import { finalistTeams } from '../services/finalists';
 import { teamsForJudge } from '../services/booths';
 
-// Steph's story A: booth winners advance to the finale, plus the confirm guard.
+// Story A: booth winners advance to the finale, plus the confirm guard.
 // All team and judge names are made up.
 const comp = () => storageService.getCompetition();
 const id = (name: string) => comp().teams.find((t) => t.name === name)!.id;
@@ -95,7 +95,7 @@ describe('Story A: booth winners advance to the finale', () => {
   });
 });
 
-describe('Confirm guard (approved by Steph, Oct 14)', () => {
+describe('Confirm guard (approved by TAC PM, Oct 14)', () => {
   beforeEach(() => {
     localStorage.clear();
     window.location.hash = '';

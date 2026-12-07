@@ -1,4 +1,4 @@
-// Floor support status board (Steph, Oct 20): approved people sign in with
+// Floor support status board (TAC PM, Oct 20): approved people sign in with
 // their own Google account and see which scores are in, never the scores.
 // Runs against the test database only (npm run test:rules). All names and
 // emails are made up.

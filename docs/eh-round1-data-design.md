@@ -16,7 +16,7 @@ Phones keep the automatic anonymous sign-in the app uses today. Entering a PIN c
 
 ### Records
 
-- `rounds/{roundId}/judges/{judgeId}`: staff-only. Holds `pin` (4 digits, stored as text so a leading 0 is kept). This one record is both the PIN and "this judge is on the Round 1 list." Only staff (Steph, Charisse, Damian) can read it.
+- `rounds/{roundId}/judges/{judgeId}`: staff-only. Holds `pin` (4 digits, stored as text so a leading 0 is kept). This one record is both the PIN and "this judge is on the Round 1 list." Only staff (TAC PM and the staff accounts) can read it.
 - `pinAttempts/{judgeId}`: `count`, `guess`, `uid`, `at`. Staff can read it; judges can't.
 - `judgeSessions/{uid}`: `judgeId`, `roundId`, `startedAt`. One per signed-in device.
 
@@ -40,7 +40,7 @@ Phones keep the automatic anonymous sign-in the app uses today. Entering a PIN c
 ### Unlocking
 
 - Staff unlock a name by setting its `count` back to 0 from the admin page.
-- **Who unlocks (decided Dec 1):** Steph, Charisse and Damian, the same people who can see PINs.
+- **Who unlocks (decided Dec 1):** TAC PM and staff, the same people who can see PINs.
 
 ## Scores follow the judge, not the device
 
@@ -100,4 +100,4 @@ Phones keep the automatic anonymous sign-in the app uses today. Entering a PIN c
 
 1. ~~How scores save: by themselves after a short pause (recommended), or a Save button per team.~~ **Settled:** by themselves, 2 seconds after the judge stops typing and right away when they leave a team. "Saved" shows only after the database accepts it.
 2. ~~Grace period time zone: Central (recommended). Can staff end it early?~~ **Settled:** Central time (ends Wed Jan 6, 11:59 PM CT), and yes, staff can end it early by pressing the Grace period button again.
-3. When results reach Charisse, and who runs the test scripts.
+3. When results reach TAC PM, and who runs the test scripts.
