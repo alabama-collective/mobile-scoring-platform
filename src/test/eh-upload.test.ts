@@ -175,10 +175,10 @@ describe("The upload sets the hackathon's names", () => {
     expect(w.competition.rounds.find((r) => r.id === w.round1Id)!.name).toBe('Round 1');
   });
 
-  it('Round 2 is "Round 2 - Top 10 Live Pitches", and keeps its categories', () => {
+  it('Round 2 is "Round 2 - Top 10 Pitch and Demo", and keeps its categories', () => {
     const finale = (c: typeof before) => c.rounds.find((r) => r.roundType === 'finale')!;
-    expect(finale(w.competition).name).toBe('Round 2 - Top 10 Live Pitches');
-    expect(finale(w.competition).rubric.name).toBe('Top 10 Live Pitches Rubric (50 Points Total)');
+    expect(finale(w.competition).name).toBe('Round 2 - Top 10 Pitch and Demo');
+    expect(finale(w.competition).rubric.name).toBe('Top 10 Pitch and Demo Rubric (50 Points Total)');
     expect(finale(w.competition).rubric.criteria).toEqual(finale(before).rubric.criteria);
   });
 
@@ -200,7 +200,7 @@ describe("The upload sets the hackathon's names", () => {
     };
     const out = ehUploadWrites(withR3, plan).competition;
     const finales = out.rounds.filter((r) => r.roundType === 'finale');
-    expect(finales.map((r) => r.name)).toEqual(['Round 2 - Top 10 Live Pitches', 'Round 3 - Top 5']);
+    expect(finales.map((r) => r.name)).toEqual(['Round 2 - Top 10 Pitch and Demo', 'Round 3 - Top 5']);
     expect(finales[1].rubric).toEqual(r2.rubric);
     expect(finales.map((r) => r.teamIds)).toEqual([[], []]);
     // Rounds without picked teams stay without them.

@@ -25,11 +25,11 @@ export const EH_ROUND1_NAME = 'Round 1';
 export const EH_DATE = 'Wednesday, December 16, 2026 to Tuesday, January 5, 2027';
 export const EH_LOCATION = 'Virtual';
 // Round 2 keeps its categories; only the names change.
-export const EH_ROUND2_NAME = 'Round 2 - Top 10 Live Pitches';
-export const EH_ROUND2_RUBRIC_NAME = 'Top 10 Live Pitches Rubric';
+export const EH_ROUND2_NAME = 'Round 2 - Top 10 Pitch and Demo';
+export const EH_ROUND2_RUBRIC_NAME = 'Top 10 Pitch and Demo Rubric';
 // EH Pitch Finale (Jan 27): Round 3, and the 100-point rubric Rounds 2 and 3
 // share with Round 1 ("Set up EH Rounds 2 and 3", storageService.setUpEhFinale).
-export const EH_ROUND3_NAME = 'Round 3 - Top 5 Live Pitches';
+export const EH_ROUND3_NAME = 'Round 3 - Top 5 Pitch Finale';
 export const EH_FINALE_RUBRIC_NAME = 'EH Finale Rubric (100 Points Total)';
 
 // The EH Round 1 rubric, 100 points. Each category's point definitions are
