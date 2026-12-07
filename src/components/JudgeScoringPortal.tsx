@@ -715,7 +715,9 @@ export const JudgeScoringPortal: React.FC<JudgeScoringPortalProps> = ({
             : !currentJudge
             ? 'No judges have been added for this round yet'
             : noBooth
-            ? 'Ask staff to assign you a booth'
+            ? pinRound
+              ? 'Ask staff to finish setting you up for this round'
+              : 'Ask staff to assign you a booth'
             : activeRound.roundType === 'booth'
             ? `No teams are in ${currentJudge.boothAssigned} yet`
             : activeRound.teamIds

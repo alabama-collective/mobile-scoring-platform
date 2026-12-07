@@ -4,6 +4,7 @@ import type { Competition } from '../types';
 import { staffWatchStatus, useCloudState, viewerSignIn, viewerSignOut } from '../services/cloud';
 import { boardRound, roundStatus, VIEWER_SCOPE_LABEL, type StatusMark, type ViewerScope } from '../services/floorStatus';
 import { boothsHidden } from '../services/booths';
+import { reloadOnNewVersion } from '../services/appUpdate';
 
 const BRAND = `${import.meta.env.BASE_URL}brand/`;
 
@@ -40,7 +41,10 @@ const Card: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 export const FloorSignIn: React.FC<{ onSignIn: () => void; message?: string; busy?: boolean }> = ({ onSignIn, message, busy }) => (
   <Card>
     <h2 className="font-display font-bold text-lg text-white">Floor support status</h2>
-    <p className="text-sm text-tac-stone-300">Sign in with the Google account Steph approved. You will see which scores are in, booth by booth.</p>
+    {/* Before sign-in the page can't be sure which event it is, so this works for both. */}
+    <p className="text-sm text-tac-stone-300">
+      Sign in with the Google account Steph approved. You will see which scores are in and which judges still owe one, never the scores.
+    </p>
     <button
       onClick={onSignIn}
       disabled={busy}
@@ -213,6 +217,9 @@ export const FloorStatusPage: React.FC<{ competition: Competition }> = ({ compet
   // A phone or laptop already signed in as staff sees the board straight away.
   const staffView = cloud.enabled && cloud.isStaff && !cloud.viewerEmail;
   const hideBooths = boothsHidden(competition, cloud.pinRounds);
+  // A phone that last opened this page before an update is shown the old
+  // version first: reload once into the new one, and check for one while open.
+  React.useEffect(() => reloadOnNewVersion(), []);
   React.useEffect(() => {
     if (!staffView) return;
     staffWatchStatus(true);

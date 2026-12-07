@@ -84,6 +84,7 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
   // Wednesday test, step 1.5: a team needs a booth, or no judge will ever score it.
   const boothMissing = (name: string, booth: string): string | null => {
     if (booth) return null;
+    if (hideBooths) return `Round 1 has no team group yet, so ${name} can't be added. The EH upload sets it up: run it first.`;
     return booths.length
       ? `Pick a booth for ${name}. A team needs a booth so its judges can score it.`
       : `Add a booth first (Booths, in Competition Rounds), then add ${name}.`;

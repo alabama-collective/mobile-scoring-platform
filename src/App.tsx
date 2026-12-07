@@ -729,6 +729,7 @@ export const App: React.FC = () => {
               onSaveAsTemplate={handleSaveAsTemplate}
               onApplyTemplate={handleApplyTemplate}
               onDeleteTemplate={handleDeleteTemplate}
+              hideBooths={hideBooths}
             />
           </div>
         )}
