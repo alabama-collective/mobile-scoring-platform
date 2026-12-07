@@ -1,5 +1,5 @@
 // Load booths, teams and Round 1 judges from the bulk upload sheet, for TAC
-// staff (no developer needed). Steph, Oct 26.
+// staff (no developer needed). TAC PM, Oct 26.
 //
 // EH Round 1 (docs/eh-round1-data-design.md): a sheet with a Challenges tab is
 // the EH sheet (tabs Teams, Round 1 Judges, Challenges). It loads the teams'

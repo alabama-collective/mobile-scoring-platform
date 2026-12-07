@@ -59,7 +59,7 @@ describe('MSP-42 and E: Give Classic bonus', () => {
     expect(screen.getByText(/Give Classic bonus \(South Region\): added once to the booth total/)).toBeInTheDocument();
   });
 
-  it('Steph, Oct 20: the bonus is 5 once per team, from the start, whatever the number of judges', () => {
+  it('TAC PM, Oct 20: the bonus is 5 once per team, from the start, whatever the number of judges', () => {
     storageService.setWinningRegionBonus('South Region');
     const r1 = () => storageService.getCompetition().rounds[0];
     const sum = (name: string) => storageService.getTeamScoreSummaries(r1().id).find((s) => s.team.name === name)!;
@@ -79,7 +79,7 @@ describe('MSP-42 and E: Give Classic bonus', () => {
     expect(storageService.getTeamScoreSummaries(r1().id).every((s) => s.regionalBonus === 0)).toBe(true);
   });
 
-  it('Steph, Oct 20: judges never see the bonus, a school or a region', () => {
+  it('TAC PM, Oct 20: judges never see the bonus, a school or a region', () => {
     storageService.setWinningRegionBonus('South Region');
     storageService.setRoundStatus(storageService.getCompetition().rounds[0].id, 'live');
     render(<App />);

@@ -8,7 +8,7 @@
 //   hooks) and copies changes from other devices down into the local copy.
 // - Judges get an automatic anonymous sign in. Staff sign in with the staff
 //   passcode. Floor support viewers sign in with their own Google account
-//   (Steph, Oct 20). firestore.rules decides what each may read and change,
+//   (TAC PM, Oct 20). firestore.rules decides what each may read and change,
 //   so a hidden button is never the only protection.
 import { useSyncExternalStore } from 'react';
 import { initializeApp } from 'firebase/app';
@@ -90,7 +90,7 @@ export interface CloudState {
   sends: Record<string, SendState>; // submission id -> send state on this device
   conflicts: Record<string, ScoreConflict>; // submission id -> refused out-of-date save
   sentSaves?: Record<string, string>; // submission id -> saveId of the last save the database accepted
-  // Floor support (Steph, Oct 20)
+  // Floor support (TAC PM, Oct 20)
   viewerEmail?: string;               // signed in with Google
   viewerScope?: ViewerScope | null;   // null: checked, not on the approved list
   statusMarks: StatusMark[];          // which scores are in, for the rounds this viewer may see
@@ -893,7 +893,7 @@ export const staffSignOut = async (): Promise<void> => {
   if (auth) await signOut(auth);
 };
 
-// ---- Floor support (Steph, Oct 20) ------------------------------------------
+// ---- Floor support (TAC PM, Oct 20) ------------------------------------------
 
 export const viewerSignIn = async (): Promise<{ ok: true } | { ok: false; message: string }> => {
   if (!auth) return { ok: false, message: 'The shared database is not set up on this device.' };

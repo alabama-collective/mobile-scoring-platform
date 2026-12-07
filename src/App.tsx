@@ -80,7 +80,7 @@ const initialMode = (): Mode => {
   const hash = typeof window !== 'undefined' ? window.location.hash : '';
   if (hash === '#/judge' || (typeof window !== 'undefined' && window.location.search.includes('mode=judge'))) return 'judge';
   if (hash === '#/staff') return 'staff';
-  // Floor support status board (Steph, Oct 20). Never remembered as the
+  // Floor support status board (TAC PM, Oct 20). Never remembered as the
   // phone's mode, so a judge's phone is never stuck on it.
   if (hash === '#/status') return 'status';
   const saved = read(MODE_KEY);
@@ -340,7 +340,7 @@ export const App: React.FC = () => {
     .getAllSubmissions()
     .filter((s) => s.roundId === activeRound?.id && isSubmittedScore(s));
 
-  // ---- Floor support status board (Steph, Oct 20) -----------------------------
+  // ---- Floor support status board (TAC PM, Oct 20) -----------------------------
   // A Google sign in is only ever floor support, so it always lands here.
   if (mode === 'status' || cloud.viewerEmail) {
     return <FloorStatusPage competition={competition} />;
@@ -455,7 +455,7 @@ export const App: React.FC = () => {
 
   if (mode === 'judge') {
     const judge = competition.judges.find((j) => j.id === judgeId);
-    // Steph's story D: Round 1 judges only ever see Round 1, finale judges
+    // Story D: Round 1 judges only ever see Round 1, finale judges
     // only the finale. Before their round opens they see "not started yet".
     // EH finale: a finale judge is offered only the rounds on their panel.
     const liveRounds = liveRoundsForJudge(competition, judge);
@@ -677,7 +677,7 @@ export const App: React.FC = () => {
             {/* Team editor (MSP-43) */}
             <TeamEditor competition={competition} onUpdateCompetition={setCompetition} hideBooths={hideBooths} />
 
-            {/* Floor support access (Steph, Oct 20) */}
+            {/* Floor support access (TAC PM, Oct 20) */}
             <FloorSupportViewers enabled={cloud.enabled} viewers={cloud.viewers} onSave={saveViewer} onRemove={removeViewer} />
 
             {/* Give Classic Regional Bonus Panel (MSP-35). Magic City Classic

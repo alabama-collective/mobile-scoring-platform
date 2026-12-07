@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { storageService } from '../services/storageService';
 import { allTeamsInFinale } from './helpers';
 
-// Story H (Steph, Oct 16): booth totals combine both judges' scores, plus the
+// Story H (TAC PM, Oct 16): booth totals combine both judges' scores, plus the
 // Give Classic bonus once, and each booth is ranked on its own. Made-up names.
 const score = (judgeName: string, teamName: string, roundIndex: number, points: number[]) => {
   const comp = storageService.getCompetition();

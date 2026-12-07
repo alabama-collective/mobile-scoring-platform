@@ -13,7 +13,7 @@ import {
 } from '../services/booths';
 import { computeTeamSummaries } from '../services/scoring';
 
-// MSP-47, MSP-38, MSP-48 and Steph's stories B, C and D. All names are made up.
+// MSP-47, MSP-38, MSP-48 and Stories B, C and D. All names are made up.
 const comp = () => storageService.getCompetition();
 const goLive = (roundId: string) =>
   act(() => {
@@ -82,7 +82,7 @@ describe('Booths and who judges what', () => {
     expect(renamed.teams.filter((t) => t.boothCategory === 'Booth 9')).toHaveLength(2);
   });
 
-  it('Steph, Oct 20: each booth has its own category and location, editable by staff', () => {
+  it('TAC PM, Oct 20: each booth has its own category and location, editable by staff', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /^Staff$/ }));
     expect((screen.getByLabelText('Category for Booth 1') as HTMLInputElement).value).toBe('HealthTech & Bio');

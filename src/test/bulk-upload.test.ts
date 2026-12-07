@@ -5,7 +5,7 @@ import { boothDetails, boothList } from '../services/booths';
 import { INITIAL_COMPETITION } from '../data/seedData';
 import { buildXlsx, type FixtureSheet } from './xlsxFixture';
 
-// Steph, Oct 26: the bulk upload sheet. Synthetic names and example.com emails only.
+// TAC PM, Oct 26: the bulk upload sheet. Synthetic names and example.com emails only.
 
 const ok = { value: 'OK', formula: 'IF(TRUE,"OK","")' };
 const region = (value: string) => ({ value, formula: 'VLOOKUP(D2,Schools!A:B,2,FALSE)' });
@@ -108,7 +108,7 @@ describe('checking the sheet', () => {
     expect(plan.problems).toContain('The "Booths" tab needs a header row with these columns: "Booth name", "Track", "Category".');
   });
 
-  // Steph, Oct 27: what the check caught in the real sheet.
+  // TAC PM, Oct 27: what the check caught in the real sheet.
   it('accepts "Track 1" for START and headers with words in brackets', () => {
     const b = booths();
     b[0][3] = 'Location (level and bay)';

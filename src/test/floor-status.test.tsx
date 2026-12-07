@@ -7,7 +7,7 @@ import { FloorStatusBoard } from '../components/FloorStatusBoard';
 import { FloorSupportViewers } from '../components/FloorSupportViewers';
 import type { Competition } from '../types';
 
-// Floor support status board (Steph, Oct 20). All names and emails are made up.
+// Floor support status board (TAC PM, Oct 20). All names and emails are made up.
 const comp = () => storageService.getCompetition();
 const id = (name: string) => comp().teams.find((t) => t.name === name)!.id;
 const judgeId = (name: string) => comp().judges.find((j) => j.name === name)!.id;

@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import App from '../App';
 import { storageService } from '../services/storageService';
 
-// Charisse walkthrough check, Oct 23: the Round 1 Verification Summary names no
+// TAC PM walkthrough check, Oct 23: the Round 1 Verification Summary names no
 // winner for a tied booth until staff pick one. Made-up names only.
 const comp = () => storageService.getCompetition();
 const id = (name: string) => comp().teams.find((t) => t.name === name)!.id;

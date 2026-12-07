@@ -129,7 +129,7 @@ Step by step, for one person running it alone. "Admin page" is the staff page (C
 2. **Live Results** (Round 1): check every team has a score from every judge. A team's total is the sum of its judges' scores, so a missing score puts it lower. Chase missing scores now.
 3. A judge who needs more time: admin page, Round 1, the yellow **Grace period** button. This only works before step 4.
 4. Admin page, Round 1: press **Close Round**. Judges can no longer save, and any grace period ends.
-5. **Live Results** → **Review & Confirm Results**. Type your name. Press **Confirm Official Results**. If scores are missing, type the reason and the button reads **Confirm anyway, with this reason**. If two teams tie for the top score it asks you to pick one: pick either, it changes nothing for the finale.
+5. **Live Results** → **Review & Confirm Results**. Type **TAC PM** as the sign-off name, so the printed results read "Confirmed Final by TAC PM". Press **Confirm Official Results**. If scores are missing, type the reason and the button reads **Confirm anyway, with this reason**. If two teams tie for the top score it asks you to pick one: pick either, it changes nothing for the finale.
 6. Keep a record: **Print** on Live Results (save as PDF), or the export if it is set up on your computer.
 7. Admin page, **Round 2 - Top 10 Pitch and Demo**: under **Teams in Round 2 - Top 10 Pitch and Demo**, tick 10 teams from the list (highest Round 1 total first) until it says **10 teams chosen**. Equal totals show as equal scores: you decide. Don't open Round 2.
 
@@ -172,7 +172,7 @@ Only after Round 1 is confirmed.
    - A judge forgot their PIN: **Show PINs**, tell them privately, **Hide PINs**.
    - A lost or borrowed phone: **Sign out everywhere** next to the judge, then they sign in on another phone with the PIN. Their saved scores are kept.
 5. After the last team: check Live Results until every score is in.
-6. Admin page, Round 2: press **Close Round**. Then **Live Results** → **Review & Confirm Results** → your name → Confirm. Round 2 shows ranks only, no places.
+6. Admin page, Round 2: press **Close Round**. Then **Live Results** → **Review & Confirm Results** → type **TAC PM** → Confirm. Round 2 shows ranks only, no places.
 
 ### Jan 27: Round 3
 
@@ -181,5 +181,5 @@ Only after Round 1 is confirmed.
 3. Round 3: press **Open Round (LIVE)**.
 4. The timer may show **Resume** from Round 2: press **Reset** first. Then for each team, as in Round 2: **Start 5:00** for the pitch, **Reset** and **Start 3:00** for Q&A, then **Reset** for the next team.
 5. When every score is in: Round 3, **Close Round**.
-6. **Live Results** shows "1st Place" and the sign-off summary lists 1st, 2nd and 3rd, from Round 3 scores only. If two teams have the same total, the app doesn't break the tie: staff decide. Confirm with your name, and print.
+6. **Live Results** shows "1st Place" and the sign-off summary lists 1st, 2nd and 3rd, from Round 3 scores only. If two teams have the same total, the app doesn't break the tie: staff decide. Confirm with **TAC PM** as the sign-off name, and print.
 

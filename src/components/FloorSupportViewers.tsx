@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, Eye, Trash2, UserPlus } from 'lucide-react';
 import { isEmailLike, normalizeEmail, VIEWER_SCOPE_LABEL, type ViewerScope } from '../services/floorStatus';
 
-// Floor support access (Steph, Oct 20). Staff keep the list of Google accounts
+// Floor support access (TAC PM, Oct 20). Staff keep the list of Google accounts
 // that may open the status board. The list lives only in the database, never
 // in the code. "Round 1 only" people see the pitch booths; "Round 1 and
 // finale" people also see the finale.

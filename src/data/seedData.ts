@@ -53,7 +53,7 @@ export const INITIAL_JUDGES: Judge[] = [
   { id: 'judge-3', name: 'Casey Brooks', email: 'casey.brooks@example.com', boothAssigned: 'Booth 2' },
   { id: 'judge-4', name: 'Dr. Riley Stone', email: 'riley.stone@example.com', boothAssigned: 'Booth 4' },
   { id: 'judge-5', name: 'Sam Ellis', email: 'sam.ellis@example.com', boothAssigned: 'Booth 3' },
-  // Steph's story D: the finale has its own judge list, with no booth.
+  // Story D: the finale has its own judge list, with no booth.
   { id: 'judge-6', name: 'Jamie Cole', email: 'jamie.cole@example.com', roster: 'finale' },
   { id: 'judge-7', name: 'Quinn Harper', email: 'quinn.harper@example.com', roster: 'finale' },
 ];
@@ -75,7 +75,7 @@ export const INITIAL_COMPETITION: Competition = {
       roundType: 'booth',
       status: 'draft',
       isLocked: false,
-      // Booth names, categories and locations are made up for testing (Steph, Oct 20).
+      // Booth names, categories and locations are made up for testing (TAC PM, Oct 20).
       boothCategories: ['Booth 1', 'Booth 2', 'Booth 3', 'Booth 4'],
       boothDetails: {
         'Booth 1': { category: 'HealthTech & Bio', location: 'Level 1, Bay 3' },

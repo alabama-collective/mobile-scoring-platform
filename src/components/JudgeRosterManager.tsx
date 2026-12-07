@@ -275,7 +275,7 @@ export const JudgeRosterManager: React.FC<JudgeRosterManagerProps> = ({
         </div>
       </div>
 
-      {/* No QR code here: TAC makes its own from the app address (Steph, Oct 12). */}
+      {/* No QR code here: TAC makes its own from the app address (TAC PM, Oct 12). */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <RosterList roster="booth" competition={competition} onUpdateCompetition={onUpdateCompetition} hideBooths={hideBooths} />
         <RosterList roster="finale" competition={competition} onUpdateCompetition={onUpdateCompetition} hideBooths={hideBooths} />

@@ -4,7 +4,7 @@ import { isInRegion } from './regions';
 import { teamsInRound } from './finalists';
 import { formatCentral } from './closeTime';
 
-// The Give Classic bonus (MSP-35). Steph, Oct 20 (final): 5 points, added
+// The Give Classic bonus (MSP-35). TAC PM, Oct 20 (final): 5 points, added
 // once to the Round 1 booth total of every team whose team lead's school is in
 // the winning region, the same whether the booth has one judge or two. It is
 // part of the booth total from the start, before any judge scores, and counts
@@ -20,7 +20,7 @@ export const isSubmittedScore = (s: JudgeScoreSubmission): boolean => (s.state ?
 // The results calculation used by Live Results AND by the scores export script
 // (scripts/scores.ts), so the exported totals always match the screen exactly.
 //
-// Story H (Steph, Oct 16): a team's total is the SUM of its judges' scores,
+// Story H (TAC PM, Oct 16): a team's total is the SUM of its judges' scores,
 // plus the Give Classic bonus once. In Round 1 each booth has its own winner,
 // so teams are ranked within their booth. The finale ranks every team together.
 export const computeTeamSummaries = (

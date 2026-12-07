@@ -70,7 +70,7 @@ export const FinaleTimerPanel: React.FC = () => {
 
 // Story F: what a finale judge sees, under the team name. Display only.
 // At zero it only says "Time is up.": staff may time the pitch, reset, then
-// time Q&A, so it must not tell judges to submit yet (Steph, Oct 27).
+// time Q&A, so it must not tell judges to submit yet (TAC PM, Oct 27).
 export const JudgeFinaleTimer: React.FC = () => {
   const { status, remainingMs, timeUp } = useFinaleTimer();
   if (status === 'idle') return null;
