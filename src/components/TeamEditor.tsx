@@ -182,9 +182,11 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
         <p className="text-xs text-tac-stone-400 mt-1">
           {hideBooths
             ? 'Add a team, fix a name, or remove a no-show. Every judge scores every team.'
-            : 'Add a team, fix a name, move a team to another booth, or remove a no-show.'}{' '}
-          The region comes from the team lead's school.
-          {needSchool > 0 && (
+            : 'Add a team, fix a name, move a team to another booth, or remove a no-show.'}
+          {/* Schools and regions are for the Give Classic bonus: Magic City
+              Classic only. EH (booths hidden) shows neither. */}
+          {!hideBooths && " The region comes from the team lead's school."}
+          {!hideBooths && needSchool > 0 && (
             <span className="text-amber-400 font-semibold">
               {' '}
               {needSchool} {needSchool === 1 ? 'team needs' : 'teams need'} a school before the Give Classic bonus can apply.
@@ -212,7 +214,9 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
           onChange={(e) => setDraft({ ...draft, founderNames: e.target.value })}
           className={inputClass}
         />
-        <SchoolSelect value={draft.school} onChange={(v) => setDraft({ ...draft, school: v })} label="Team lead's school" />
+        {!hideBooths && (
+          <SchoolSelect value={draft.school} onChange={(v) => setDraft({ ...draft, school: v })} label="Team lead's school" />
+        )}
         {!hideBooths && (
           <BoothSelect value={draft.boothCategory} booths={booths} onChange={(v) => setDraft({ ...draft, boothCategory: v })} label="Team booth" />
         )}
@@ -253,7 +257,9 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
                 onChange={(e) => setEdit({ ...edit, founderNames: e.target.value })}
                 className={inputClass}
               />
-              <SchoolSelect value={edit.school} onChange={(v) => setEdit({ ...edit, school: v })} label={`School for ${team.name}`} />
+              {!hideBooths && (
+                <SchoolSelect value={edit.school} onChange={(v) => setEdit({ ...edit, school: v })} label={`School for ${team.name}`} />
+              )}
               {!hideBooths && (
                 <BoothSelect value={edit.boothCategory} booths={booths} onChange={(v) => setEdit({ ...edit, boothCategory: v })} label={`Booth for ${team.name}`} />
               )}
@@ -282,11 +288,17 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
             >
               <div className="min-w-0">
                 <span className="font-bold text-xs text-white block">{team.name}</span>
-                <span className="text-[11px] text-tac-stone-400">
-                  {team.founderNames ? `${team.founderNames} • ` : ''}
-                  {team.school ? `${team.school} • ` : ''}
-                </span>
-                <RegionTag school={team.school} />
+                {hideBooths ? (
+                  team.founderNames && <span className="text-[11px] text-tac-stone-400">{team.founderNames}</span>
+                ) : (
+                  <>
+                    <span className="text-[11px] text-tac-stone-400">
+                      {team.founderNames ? `${team.founderNames} • ` : ''}
+                      {team.school ? `${team.school} • ` : ''}
+                    </span>
+                    <RegionTag school={team.school} />
+                  </>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 {!hideBooths && (

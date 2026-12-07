@@ -680,12 +680,15 @@ export const App: React.FC = () => {
             {/* Floor support access (Steph, Oct 20) */}
             <FloorSupportViewers enabled={cloud.enabled} viewers={cloud.viewers} onSave={saveViewer} onRemove={removeViewer} />
 
-            {/* Give Classic Regional Bonus Panel (MSP-35) */}
-            <RegionalBonusPanel
-              competition={competition}
-              onSelectWinningRegion={handleSelectWinningRegion}
-              hideBooths={hideBooths}
-            />
+            {/* Give Classic Regional Bonus Panel (MSP-35). Magic City Classic
+                only: EH (Round 1 a PIN round) has no Give Classic bonus. */}
+            {!hideBooths && (
+              <RegionalBonusPanel
+                competition={competition}
+                onSelectWinningRegion={handleSelectWinningRegion}
+                hideBooths={hideBooths}
+              />
+            )}
           </div>
         )}
 

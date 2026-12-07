@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDocs, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { withVersion } from './versionedSave';
 import { EH_ROUND1_RUBRIC } from '../src/services/ehUpload';
 import { rubricLimitsFor } from '../src/services/judgeScores';
@@ -52,6 +52,18 @@ const save = async (db: Db, s: Record<string, unknown>) => {
   const path = `${COMP}/submissions/${s.id}`;
   return setDoc(doc(db, path), await withVersion(env, path, s));
 };
+// As the judge's phone does: the score and its status mark in one write.
+const saveWithStatus = async (db: Db, s: Record<string, unknown>) => {
+  const path = `${COMP}/submissions/${s.id}`;
+  const b = writeBatch(db);
+  b.set(doc(db, path), await withVersion(env, path, s));
+  b.set(doc(db, `${COMP}/rounds/${s.roundId}/status/${s.id}`), { roundId: s.roundId, teamId: s.teamId, judgeId: s.judgeId, uid: s.uid });
+  return b.commit();
+};
+const staffDb = () =>
+  env.authenticatedContext('staff-uid', { email: 'staff@example.com', firebase: { sign_in_provider: 'password' } }).firestore();
+const viewerDb = (email: string) =>
+  env.authenticatedContext(`g-${email}`, { email, email_verified: true, firebase: { sign_in_provider: 'google.com' } }).firestore();
 
 const seed = (live: string[]) =>
   env.withSecurityRulesDisabled(async (ctx) => {
@@ -60,6 +72,7 @@ const seed = (live: string[]) =>
       competition: { name: 'Practice competition' },
       liveRounds: Object.fromEntries(['round-1', R2, R3].map((r) => [r, live.includes(r)])),
       pinRounds: { 'round-1': true, [R2]: true, [R3]: true },
+      roundTypes: { 'round-1': 'booth', [R2]: 'finale', [R3]: 'finale' },
       rubricLimits: { [R2]: LIMITS, [R3]: LIMITS },
     });
     // Round 2's panel: Judge C and Judge D. Round 3's: Judge D and Judge E.
@@ -125,6 +138,39 @@ describe('EH finale rounds as PIN rounds (rules unchanged)', () => {
     await tryPin(db, 'judge-d', '0000', 'phone-d');
     await assertSucceeds(signIn(db, 'phone-d', 'judge-d', R2));
     await assertFails(save(db, score('judge-d', R3, 'phone-d')));
+  });
+
+  // Floor support status page: the "score is in" mark saves with the score.
+  it('a PIN-signed-in Round 3 judge saves the score and its status mark together; staff see the mark', async () => {
+    await seed([R3]);
+    const db = judgeDb('phone-e');
+    await tryPin(db, 'judge-e', '0000', 'phone-e');
+    await signIn(db, 'phone-e', 'judge-e', R3);
+    await assertSucceeds(saveWithStatus(db, score('judge-e', R3, 'phone-e')));
+    await assertSucceeds(getDocs(collection(staffDb(), `${COMP}/rounds/${R3}/status`)));
+  });
+
+  it('a phone with no PIN sign-in cannot save a status mark either', async () => {
+    await seed([R3]);
+    await assertFails(saveWithStatus(judgeDb('phone-x'), score('judge-e', R3, 'phone-x')));
+  });
+
+  it('a "Round 1 and finale" helper reads Round 2 and Round 3 marks; a "Round 1 only" helper reads neither', async () => {
+    await seed([R2]);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `${COMP}/viewers/finale.helper@example.com`), { scope: 'all' });
+      await setDoc(doc(db, `${COMP}/viewers/round1.helper@example.com`), { scope: 'round1' });
+    });
+    const all = viewerDb('finale.helper@example.com');
+    const r1Only = viewerDb('round1.helper@example.com');
+    for (const r of [R2, R3]) {
+      await assertSucceeds(getDocs(collection(all, `${COMP}/rounds/${r}/status`)));
+      await assertFails(getDocs(collection(r1Only, `${COMP}/rounds/${r}/status`)));
+    }
+    await assertSucceeds(getDocs(collection(r1Only, `${COMP}/rounds/round-1/status`)));
+    // Never the scores.
+    await assertFails(getDocs(collection(all, `${COMP}/submissions`)));
   });
 
   it('a closed round takes no scores, even from a signed-in panel judge', async () => {

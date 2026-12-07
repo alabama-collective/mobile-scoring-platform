@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, LogOut, MapPin, Radio } from 'lucide-react
 import type { Competition } from '../types';
 import { staffWatchStatus, useCloudState, viewerSignIn, viewerSignOut } from '../services/cloud';
 import { boardRound, roundStatus, VIEWER_SCOPE_LABEL, type StatusMark, type ViewerScope } from '../services/floorStatus';
+import { boothsHidden } from '../services/booths';
 
 const BRAND = `${import.meta.env.BASE_URL}brand/`;
 
@@ -80,7 +81,10 @@ export const FloorStatusBoard: React.FC<{
   scope: ViewerScope;
   marks: StatusMark[];
   connected?: boolean;
-}> = ({ competition, scope, marks, connected = true }) => {
+  // EH (Round 1 a PIN round): no booths, so the page talks about teams, and a
+  // finale round's group is headed with the round's own name.
+  hideBooths?: boolean;
+}> = ({ competition, scope, marks, connected = true, hideBooths = false }) => {
   const { round, finaleHidden } = boardRound(competition, scope);
 
   if (finaleHidden || !round) {
@@ -98,6 +102,15 @@ export const FloorStatusBoard: React.FC<{
 
   const status = roundStatus(competition, round, marks);
   const waiting = status.booths.filter((b) => !b.complete).length;
+  const teamsWaiting = new Set(status.booths.flatMap((b) => b.judges.flatMap((j) => j.missingTeams.map((t) => t.id)))).size;
+  const groupLabel = (label: string) => (hideBooths && round.roundType === 'finale' ? round.name : label);
+  const summary = hideBooths
+    ? status.expected > 0 && teamsWaiting === 0
+      ? 'Every team is done.'
+      : `${teamsWaiting} ${teamsWaiting === 1 ? 'team is' : 'teams are'} still waiting.`
+    : status.expected > 0 && waiting === 0
+      ? 'Every booth is done.'
+      : `${waiting} ${waiting === 1 ? 'booth is' : 'booths are'} still waiting.`;
 
   return (
     <div className="max-w-xl mx-auto space-y-4">
@@ -116,10 +129,7 @@ export const FloorStatusBoard: React.FC<{
           <strong className="text-white">
             {status.done} of {status.expected}
           </strong>{' '}
-          scores in.{' '}
-          {status.expected > 0 && waiting === 0
-            ? 'Every booth is done.'
-            : `${waiting} ${waiting === 1 ? 'booth is' : 'booths are'} still waiting.`}
+          scores in. {summary}
         </p>
         <p className="text-xs text-tac-stone-500">
           Updates by itself. No scores are shown here. Access: {VIEWER_SCOPE_LABEL[scope]}.
@@ -133,16 +143,16 @@ export const FloorStatusBoard: React.FC<{
         </Card>
       )}
 
-      <ul className="space-y-3" aria-label="Booths">
+      <ul className="space-y-3" aria-label={hideBooths ? 'Teams' : 'Booths'}>
         {status.booths.map((b) => (
           <li
             key={b.key}
             className={`bg-tac-ink-800 rounded-sm border p-4 space-y-2 ${b.complete ? 'border-tac-ink-700' : 'border-amber-600/70'}`}
-            aria-label={b.label}
+            aria-label={groupLabel(b.label)}
           >
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="font-display font-bold text-sm text-white">{b.label}</h3>
+                <h3 className="font-display font-bold text-sm text-white">{groupLabel(b.label)}</h3>
                 {b.location && (
                   <p className="flex items-center gap-1 text-xs text-tac-gold-300">
                     <MapPin className="w-3.5 h-3.5 shrink-0" /> {b.location}
@@ -158,7 +168,9 @@ export const FloorStatusBoard: React.FC<{
               </span>
             </div>
             {b.judges.length === 0 ? (
-              <p className="text-xs text-amber-200">No judge is assigned to this booth. Tell staff.</p>
+              <p className="text-xs text-amber-200">
+                {hideBooths ? 'No judge is assigned to these teams. Tell staff.' : 'No judge is assigned to this booth. Tell staff.'}
+              </p>
             ) : (
               <ul className="space-y-1">
                 {b.judges.map((j) => (
@@ -200,6 +212,7 @@ export const FloorStatusPage: React.FC<{ competition: Competition }> = ({ compet
   const signOut = () => void viewerSignOut();
   // A phone or laptop already signed in as staff sees the board straight away.
   const staffView = cloud.enabled && cloud.isStaff && !cloud.viewerEmail;
+  const hideBooths = boothsHidden(competition, cloud.pinRounds);
   React.useEffect(() => {
     if (!staffView) return;
     staffWatchStatus(true);
@@ -222,13 +235,22 @@ export const FloorStatusPage: React.FC<{ competition: Competition }> = ({ compet
             Back to the staff screen
           </a>
         </p>
-        <FloorStatusBoard competition={competition} scope="all" marks={cloud.statusMarks} connected={cloud.connected} />
+        <FloorStatusBoard competition={competition} scope="all" marks={cloud.statusMarks} connected={cloud.connected} hideBooths={hideBooths} />
       </div>
     );
   else if (!cloud.viewerEmail) body = <FloorSignIn onSignIn={signIn} message={message} busy={busy} />;
   else if (cloud.viewerScope === undefined) body = <FloorChecking />;
   else if (cloud.viewerScope === null) body = <FloorNotApproved email={cloud.viewerEmail} onSignOut={signOut} />;
-  else body = <FloorStatusBoard competition={competition} scope={cloud.viewerScope} marks={cloud.statusMarks} connected={cloud.connected} />;
+  else
+    body = (
+      <FloorStatusBoard
+        competition={competition}
+        scope={cloud.viewerScope}
+        marks={cloud.statusMarks}
+        connected={cloud.connected}
+        hideBooths={hideBooths}
+      />
+    );
 
   return (
     <div className="min-h-screen bg-tac-ink-950 text-tac-stone-100">

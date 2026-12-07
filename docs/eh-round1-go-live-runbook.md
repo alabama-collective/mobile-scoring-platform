@@ -121,6 +121,7 @@ Step by step, for one person running it alone. "Admin page" is the staff page (C
 3. Press **Set up EH Rounds 2 and 3**, then OK. Rounds 2 and 3 appear as Draft, each with the same 100-point rubric as Round 1. The header date line reads "Friday, December 18, 2026 to Tuesday, January 5, 2027".
 4. Round 1: press **Open Round (LIVE)**, then OK. Don't open Round 2 or Round 3.
 5. Check on one phone: the judge link, "I'm a judge", your test judge's name, the PIN. You should see the teams. Sign out.
+6. **No floor helpers during Round 1.** The reset does not empty the floor support list, so last event's people are still on it. Admin page, **Floor support access** → **Show the list** → press the bin (**Remove**) next to every name until the list is empty.
 
 ### Jan 6 to 7: close Round 1 and choose the Top 10
 
@@ -142,6 +143,20 @@ Step by step, for one person running it alone. "Admin page" is the staff page (C
 3. Do the same on the **Round 3** tab. A judge on both panels can have the same PIN on both.
 4. Send each judge their PIN on its own, privately (press **Show PINs** to see them, then **Hide PINs**). Never in a group message. Send the judge link with it, and tell them: "On Jan 27, open the link, tap I'm a judge, tap your name, enter your PIN."
 5. A judge added later: tick them on the Judge Roster, then give them a PIN on the round's tab. A judge who can't come: untick them; they disappear from that round's sign-in list.
+
+### By Jan 20: floor helpers for Rounds 2 and 3
+
+Only after Round 1 is confirmed.
+
+1. Admin page, **Floor support access**: type each helper's Google email, set **Can see** to **Round 1 and finale**, press **Add**. That choice covers Round 2 and Round 3. Don't use "Round 1 only": it shows nothing during the finale.
+2. Send each helper the status page link (the app's address ending in `#/status`). They open it, press **Sign in with Google** with that same email, and see, for the open round, which judges have scored which teams ("Judge … still to score: …"). They never see scores, and they can't change anything.
+
+### Jan 27: floor helpers on the day
+
+- A helper who sees a missing score tells that judge.
+- A judge who is locked out, forgot their PIN, or lost their phone: the helper sends them to staff. **Unlock, Show PINs and Sign out everywhere are on the staff admin page only.** Helpers can't do them.
+- Between Round 2 closing and Round 3 opening, the helpers' page shows Round 1 until Round 3 opens. That's expected.
+- **After Jan 27:** Floor support access → remove every helper.
 
 ### Jan 27: Round 2
 

@@ -44,6 +44,10 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
   const isBooth = activeRound.roundType === 'booth';
   // Booth columns, headings and wording show only in a Round 1 with booths.
   const showBooths = !(isBooth && hideBooths);
+  // EH (booths hidden) has no Give Classic bonus and no schools: those columns
+  // and lines are Magic City Classic only. Scoring is the same either way.
+  const showBonus = isBooth && !hideBooths;
+  const showSchools = !hideBooths;
   // EH Pitch Finale: finale rounds with hand-picked teams (Rounds 2 and 3).
   // Nothing goes through on its own, and places come from the last round only.
   const finaleRounds = competition.rounds.filter((r) => r.roundType === 'finale');
@@ -270,9 +274,11 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                   <tr key={team.id} className="hover:bg-tac-ink-900 transition-colors">
                     <td className="py-2.5 px-3 font-semibold text-white">
                       {team.name}
-                      <span className="block text-[10px] text-tac-stone-400 font-normal">
-                        {teamRegion(team) || 'School needed'}
-                      </span>
+                      {showSchools && (
+                        <span className="block text-[10px] text-tac-stone-400 font-normal">
+                          {teamRegion(team) || 'School needed'}
+                        </span>
+                      )}
                     </td>
                     {showBooths && (
                       <td className="py-2.5 px-2 text-tac-stone-300">
@@ -438,7 +444,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                 <th className="py-2.5 px-3">Team Name</th>
                 {showBooths && <th className="py-2.5 px-2">Booth / Track</th>}
                 <th className="py-2.5 px-2 text-center">Judges' total</th>
-                {isBooth && <th className="py-2.5 px-2 text-center">Give Classic bonus</th>}
+                {showBonus && <th className="py-2.5 px-2 text-center">Give Classic bonus</th>}
                 <th className="py-2.5 px-3 text-right">{!showBooths ? 'Total' : isBooth ? 'Booth Total' : 'Final Score'}</th>
                 <th className="py-2.5 px-3 text-center">Audit</th>
               </tr>
@@ -498,9 +504,15 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                           )
                         )}
                       </div>
-                      <span className="text-[10px] text-tac-stone-400 font-normal block">
-                        Founders: {summary.team.founderNames || 'N/A'} • {teamRegion(summary.team) || 'School needed'}
-                      </span>
+                      {showSchools ? (
+                        <span className="text-[10px] text-tac-stone-400 font-normal block">
+                          Founders: {summary.team.founderNames || 'N/A'} • {teamRegion(summary.team) || 'School needed'}
+                        </span>
+                      ) : (
+                        summary.team.founderNames && (
+                          <span className="text-[10px] text-tac-stone-400 font-normal block">Founders: {summary.team.founderNames}</span>
+                        )
+                      )}
                     </td>
                     {showBooths && (
                       <td className="py-2.5 px-2 text-tac-stone-300">
@@ -513,7 +525,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                         {summary.submissionCount} of {summary.totalSubmissionsRequired} judges
                       </span>
                     </td>
-                    {isBooth && (
+                    {showBonus && (
                     <td className="py-2.5 px-2 text-center">
                       {summary.regionalBonus > 0 ? (
                         <span
@@ -582,7 +594,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                 <span className="text-tac-stone-400 block">Calculation Method:</span>
                 <span className="text-tac-stone-200">
                   Sum of {selectedAuditTeam.judgeScores.length} judges' scores ({selectedAuditTeam.judgesTotal} pts)
-                  {isBooth && ` + ${selectedAuditTeam.regionalBonus} Give Classic bonus`}
+                  {showBonus && ` + ${selectedAuditTeam.regionalBonus} Give Classic bonus`}
                 </span>
               </div>
               <div className="text-right">
@@ -750,7 +762,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                       </p>
                     ))
                 )}
-                {isBooth && (
+                {showBonus && (
                   <p>• Give Classic bonus: <strong>{competition.bonusPointsApplied ? competition.winningRegion : 'None'}</strong></p>
                 )}
                 {isBooth && !handPicked && <p>• Each booth winner goes to the finale automatically.</p>}
