@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Competition, Round, Rubric, RoundStatus, RubricTemplate } from './types';
+import { Competition, Rubric, RoundStatus, RubricTemplate } from './types';
 import { storageService, DATA_CHANGED_EVENT } from './services/storageService';
 import {
   useCloudState,
@@ -24,7 +24,7 @@ import {
 } from './services/cloud';
 import { judgesNeedingGrace } from './services/judgeScores';
 import { RoundJudgePins } from './components/RoundJudgePins';
-import { round1Judges, SIGNED_OUT_BY_STAFF } from './services/judgePins';
+import { judgePinRound, pinSignInJudges, SIGNED_OUT_BY_STAFF } from './services/judgePins';
 import { isSubmittedScore } from './services/scoring';
 import { StaffSignIn } from './components/StaffSignIn';
 import { StartScreen } from './components/StartScreen';
@@ -154,7 +154,9 @@ export const App: React.FC = () => {
     competition.rounds.find((r) => r.id === activeRoundId) || competition.rounds[0];
 
   // EH Round 1: staff see the selected round's judge PINs on the admin page only.
-  const pinRoundId = activeTab === 'admin' && activeRound && activeRound.roundType !== 'finale' ? activeRound.id : null;
+  // EH finale: Rounds 2 and 3 have their own PIN lists too.
+  const pinRoundId =
+    activeTab === 'admin' && activeRound && (activeRound.roundType !== 'finale' || activeRound.teamIds) ? activeRound.id : null;
   useEffect(() => {
     if (!cloud.isStaff || !pinRoundId) return undefined;
     const stopPins = watchRoundPins(pinRoundId);
@@ -359,17 +361,13 @@ export const App: React.FC = () => {
   // round comes first; a Draft one only when no other round is open for
   // Round 1 judges. A signed-in judge sees "Judging has not started yet"
   // until the round opens.
-  const pinMode =
-    mode === 'judge' && cloud.enabled && !competition.rounds.some((r) => r.roundType === 'finale' && r.status === 'live');
+  // EH finale: Rounds 2 and 3 marked as PIN rounds use the same PIN screen,
+  // never while Round 1 is open (judgePinRound picks Round 1 as before).
+  const pinMode = mode === 'judge' && cloud.enabled;
   // EH Round 1 (a PIN round) has no booths: staff screens say nothing about them.
   const hideBooths = boothsHidden(competition, cloud.pinRounds);
-  const isPin = (r: Round) => r.roundType !== 'finale' && !!cloud.pinRounds?.[r.id];
-  const pinLiveRound = pinMode
-    ? competition.rounds.find((r) => r.status === 'live' && isPin(r)) ??
-      (competition.rounds.some((r) => r.status === 'live' && r.roundType !== 'finale')
-        ? undefined
-        : competition.rounds.find((r) => r.status === 'draft' && isPin(r)))
-    : undefined;
+  const pinLiveRound = pinMode ? judgePinRound(competition, cloud.pinRounds) : undefined;
+  const pinIsFinale = pinLiveRound?.roundType === 'finale';
   if (pinLiveRound) {
     const session = cloud.judgeSession;
     const sessionJudge =
@@ -404,7 +402,7 @@ export const App: React.FC = () => {
           onSignOut={signOutPinJudge}
           pinRound
           deadline={cloud.pinDeadline}
-          pitch={{ sections: cloud.round1Sections ?? [], entries: cloud.entries ?? {}, watch: watchEntries }}
+          pitch={pinIsFinale ? undefined : { sections: cloud.round1Sections ?? [], entries: cloud.entries ?? {}, watch: watchEntries }}
           clockOffsetMs={cloud.clockOffsetMs ?? 0}
           registerFlush={(flush) => {
             pinFlushRef.current = flush;
@@ -430,7 +428,7 @@ export const App: React.FC = () => {
             </p>
           )}
           <JudgeNamePicker
-            judges={round1Judges(competition)}
+            judges={pinSignInJudges(competition, pinLiveRound)}
             onPick={(id) => setPinPickId(id)}
             labelFor={(b) => boothLabel(competition, b)}
             contactTac
@@ -618,12 +616,13 @@ export const App: React.FC = () => {
             />
 
             {/* EH Round 1 judge PINs (docs/eh-round1-data-design.md) */}
-            {activeRound && activeRound.roundType !== 'finale' && (
+            {activeRound && (activeRound.roundType !== 'finale' || activeRound.teamIds) && (
               <RoundJudgePins
                 key={activeRound.id}
                 enabled={cloud.enabled}
                 round={activeRound}
-                judges={round1Judges(competition)}
+                judges={pinSignInJudges(competition, activeRound)}
+                finale={activeRound.roundType === 'finale'}
                 pins={cloud.roundPins ?? {}}
                 isPinRound={!!cloud.pinRounds?.[activeRound.id]}
                 tries={cloud.pinTries ?? {}}

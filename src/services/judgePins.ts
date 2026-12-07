@@ -1,5 +1,5 @@
-import type { Competition, Judge } from '../types';
-import { isFinaleJudge } from './booths';
+import type { Competition, Judge, Round } from '../types';
+import { isFinaleJudge, judgesForRound } from './booths';
 
 // EH Round 1 judge PINs (docs/eh-round1-data-design.md, "Where PINs live").
 // A PIN is exactly 4 digits, kept as text so a leading 0 is kept. It is never
@@ -16,6 +16,34 @@ export const cleanPinInput = (typed: string): string => typed.replace(/\D/g, '')
 
 // The judges who can have a PIN: the Round 1 judges on the roster.
 export const round1Judges = (comp: Competition): Judge[] => comp.judges.filter((j) => !isFinaleJudge(j));
+
+// Which round the judge phones' PIN screen is for (null: no PIN screen, the
+// tap-your-name sign-in). Round 1 first, chosen exactly as before the EH
+// finale: a live Round 1 PIN round, or a Draft one while no Round 1 round is
+// open, never while a finale round is open. Then the EH finale (Rounds 2 and
+// 3 marked as PIN rounds), only while no Round 1 round is open: the open
+// finale round if it is a PIN round, or, with none open, the first Draft
+// finale PIN round, so judges can sign in before it opens.
+export const judgePinRound = (comp: Competition, pinRounds: Record<string, boolean> | undefined): Round | undefined => {
+  const pins = pinRounds ?? {};
+  const finaleOpen = comp.rounds.find((r) => r.roundType === 'finale' && r.status === 'live');
+  const round1Open = comp.rounds.some((r) => r.status === 'live' && r.roundType !== 'finale');
+  if (!finaleOpen) {
+    const isRound1Pin = (r: Round) => r.roundType !== 'finale' && !!pins[r.id];
+    const round1 =
+      comp.rounds.find((r) => r.status === 'live' && isRound1Pin(r)) ??
+      (round1Open ? undefined : comp.rounds.find((r) => r.status === 'draft' && isRound1Pin(r)));
+    if (round1) return round1;
+  }
+  if (round1Open) return undefined;
+  if (finaleOpen) return pins[finaleOpen.id] ? finaleOpen : undefined;
+  return comp.rounds.find((r) => r.roundType === 'finale' && r.status === 'draft' && !!pins[r.id]);
+};
+
+// The names on a PIN round's sign-in list: Round 1's judges, or the finale
+// round's own panel.
+export const pinSignInJudges = (comp: Competition, round: Round): Judge[] =>
+  round.roundType === 'finale' ? judgesForRound(comp, round) : round1Judges(comp);
 
 // The same name twice makes two identical buttons on the sign-in list.
 // Spacing and capitals do not make a name different.
