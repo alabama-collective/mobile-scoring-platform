@@ -372,7 +372,9 @@ export const App: React.FC = () => {
     const session = cloud.judgeSession;
     const sessionJudge =
       session && session.roundId === pinLiveRound.id ? competition.judges.find((j) => j.id === session.judgeId) : undefined;
-    const picked = competition.judges.find((j) => j.id === pinPickId);
+    // EH finale: a name picked for one finale round counts for the next only
+    // if that judge is on its panel. Round 1 as before.
+    const picked = (pinIsFinale ? pinSignInJudges(competition, pinLiveRound) : competition.judges).find((j) => j.id === pinPickId);
     // "Not you?" and Sign out: delete this phone's session. The name list
     // shows once the session record is gone.
     const signOutPinJudge = () => {

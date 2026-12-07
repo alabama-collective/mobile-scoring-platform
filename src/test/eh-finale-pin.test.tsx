@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { storageService } from '../services/storageService';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { storageService, DATA_CHANGED_EVENT } from '../services/storageService';
 import type { CloudState, PinSignInResult } from '../services/cloud';
 import type { Competition, Round, RoundStatus } from '../types';
 import { judgePinRound, pinSignInJudges } from '../services/judgePins';
@@ -220,6 +220,22 @@ describe('A finale judge signs in with their PIN', () => {
     render(<App />);
     expect(screen.queryByRole('button', { name: /Submit Score/ })).not.toBeInTheDocument();
     expect(nameButtons()).toContain('Judge D');
+    expect(nameButtons()).toContain('Judge E');
+    expect(nameButtons()).not.toContain('Judge C');
+  });
+
+  it("a name picked for Round 2 isn't kept for Round 3 unless that judge is on Round 3's panel", () => {
+    setUp({ 'round-1': 'completed', [R2]: 'live' });
+    cloudState = baseCloud();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Judge C' }));
+    expect(screen.getByText('Enter your 4-digit PIN.')).toBeInTheDocument();
+    // Staff close Round 2 and open Round 3 (Judge C is on Round 2 only).
+    act(() => {
+      setUp({ 'round-1': 'completed', [R2]: 'completed', [R3]: 'live' });
+      window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+    });
+    expect(screen.queryByText('Enter your 4-digit PIN.')).not.toBeInTheDocument();
     expect(nameButtons()).toContain('Judge E');
     expect(nameButtons()).not.toContain('Judge C');
   });
