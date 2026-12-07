@@ -8,6 +8,8 @@ interface TemplateManagerProps {
   onSaveAsTemplate: (name: string, description: string) => void;
   onApplyTemplate: (templateId: string) => void;
   onDeleteTemplate: (templateId: string) => void;
+  // EH (Round 1 a PIN round): no booths, so the example text has none.
+  hideBooths?: boolean;
 }
 
 export const TemplateManager: React.FC<TemplateManagerProps> = ({
@@ -16,6 +18,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
   onSaveAsTemplate,
   onApplyTemplate,
   onDeleteTemplate,
+  hideBooths = false,
 }) => {
   const [templateName, setTemplateName] = useState('');
   const [templateDesc, setTemplateDesc] = useState('');
@@ -142,7 +145,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                 </label>
                 <textarea
                   rows={3}
-                  placeholder="e.g. 5 categories, 50 points total with booth categories for morning session."
+                  placeholder={
+                    hideBooths
+                      ? 'e.g. 5 categories, 100 points total.'
+                      : 'e.g. 5 categories, 50 points total with booth categories for morning session.'
+                  }
                   value={templateDesc}
                   onChange={(e) => setTemplateDesc(e.target.value)}
                   className="w-full bg-tac-ink-950 border border-tac-ink-700 rounded-xs p-2 text-xs text-white focus:outline-none focus:border-tac-gold-700"

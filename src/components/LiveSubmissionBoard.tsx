@@ -43,7 +43,9 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
   // Story E: the Give Classic bonus is Round 1 only. In the finale it appears nowhere.
   const isBooth = activeRound.roundType === 'booth';
   // Booth columns, headings and wording show only in a Round 1 with booths.
-  const showBooths = !(isBooth && hideBooths);
+  // EH has no booths in any round (Round 1's one group, hand-picked finale
+  // rounds), so no booth columns anywhere. Magic City Classic: always.
+  const showBooths = !hideBooths;
   // EH (booths hidden) has no Give Classic bonus and no schools: those columns
   // and lines are Magic City Classic only. Scoring is the same either way.
   const showBonus = isBooth && !hideBooths;
@@ -291,7 +293,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                       const sub = teamSubs.find((s) => s.judgeId === judge.id);
                       if (!isJudgeExpected(competition, activeRound, team, judge)) {
                         return (
-                          <td key={judge.id} className="py-2.5 px-2 text-center text-tac-stone-600" title="Not this judge's booth">
+                          <td key={judge.id} className="py-2.5 px-2 text-center text-tac-stone-600" title={hideBooths ? "This judge doesn't score this team" : "Not this judge's booth"}>
                             –
                           </td>
                         );
@@ -348,6 +350,11 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
             <>
               <strong className="text-amber-300">No teams picked yet.</strong> Tick this round's teams under "Teams in{' '}
               {activeRound.name}" on the Competition Rounds page.
+            </>
+          ) : hideBooths ? (
+            <>
+              <strong className="text-amber-300">No teams in this round yet.</strong> On the Competition Rounds page, press "Set up EH
+              Rounds 2 and 3", then tick this round's teams.
             </>
           ) : (
             <>
@@ -445,7 +452,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                 {showBooths && <th className="py-2.5 px-2">Booth / Track</th>}
                 <th className="py-2.5 px-2 text-center">Judges' total</th>
                 {showBonus && <th className="py-2.5 px-2 text-center">Give Classic bonus</th>}
-                <th className="py-2.5 px-3 text-right">{!showBooths ? 'Total' : isBooth ? 'Booth Total' : 'Final Score'}</th>
+                <th className="py-2.5 px-3 text-right">{isBooth ? (showBooths ? 'Booth Total' : 'Total') : 'Final Score'}</th>
                 <th className="py-2.5 px-3 text-center">Audit</th>
               </tr>
             </thead>
@@ -499,7 +506,7 @@ export const LiveSubmissionBoard: React.FC<LiveSubmissionBoardProps> = ({
                             ? activeRound.boothWinners[summary.team.boothCategory] === summary.team.id
                             : isLeader && showPlaces) && (
                             <span className="bg-tac-gold-900/80 text-tac-gold-300 border border-tac-gold-700 text-[10px] px-1.5 py-0.2 rounded-xs font-semibold">
-                              {!showBooths ? 'Top score' : isBooth ? 'Booth Winner ($1k)' : hideBooths ? '1st Place' : '1st Place ($4k)'}
+                              {isBooth ? (showBooths ? 'Booth Winner ($1k)' : 'Top score') : hideBooths ? '1st Place' : '1st Place ($4k)'}
                             </span>
                           )
                         )}
