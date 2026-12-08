@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Competition, Team } from '../types';
 import { storageService } from '../services/storageService';
 import { boothList, NO_BOOTH } from '../services/booths';
 import { REGION_NAMES, regionForSchool } from '../services/regions';
 import { REGIONS } from '../config/regions';
 import { Building2, Plus, Trash2, Pencil, Check, X } from 'lucide-react';
+import type { EhEntry } from '../services/pitchVideo';
+import { entryTooBig, videoLinkProblem, type Round1Section } from '../services/ehUpload';
 
 // MSP-43: staff add and fix teams themselves, also after the freeze:
 // rename, set the team lead and school, move to another booth, remove a no-show.
@@ -16,6 +18,26 @@ interface TeamEditorProps {
   // EH Round 1 (a PIN round): one group, no booths. No booth picker, and a
   // new team joins the one group so every judge scores it.
   hideBooths?: boolean;
+  // EH Round 1: the pencil also fixes a team's video link and written
+  // sections (entries/{teamId}), during judging too. Read-only once Round 1's
+  // results are confirmed, so they match what the judges saw.
+  entryEdit?: TeamEntryEdit;
+}
+
+export interface TeamEntryEdit {
+  sections: Round1Section[];
+  entries: Record<string, EhEntry | null>;
+  watch: (teamIds: string[]) => () => void;
+  save: (teamId: string, entry: { youtubeUrl: string; sections: Record<string, string> }) => Promise<string | null>;
+  locked: boolean;
+}
+
+export const ENTRY_LOCKED_NOTE = "Round 1 results are confirmed, so the video and written sections can't change.";
+export const NO_ENTRY_NOTE = 'This team has no video or written sections yet. The EH upload adds them.';
+
+interface EntryDraft {
+  youtubeUrl: string;
+  sections: Record<string, string>;
 }
 
 const inputClass =
@@ -71,7 +93,7 @@ const RegionTag: React.FC<{ school?: string }> = ({ school }) => {
   );
 };
 
-export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCompetition, hideBooths = false }) => {
+export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCompetition, hideBooths = false, entryEdit }) => {
   const booths = boothList(competition);
   // With booths hidden, every team is in the one group.
   const group = (picked: string) => (hideBooths ? booths[0] ?? picked : picked);
@@ -79,7 +101,22 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
   const [editingId, setEditingId] = useState<string | null>(null);
   const [edit, setEdit] = useState<Draft>(emptyDraft);
   const [message, setMessage] = useState('');
+  const [entryDraft, setEntryDraft] = useState<EntryDraft | null>(null);
+  const [entryFor, setEntryFor] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const refresh = () => onUpdateCompetition(storageService.getCompetition());
+
+  // EH only: the team being edited has its entry loaded (staff may read it).
+  const entryOn = hideBooths && !!entryEdit;
+  const watchEntry = entryEdit?.watch;
+  useEffect(() => (entryOn && editingId && watchEntry ? watchEntry([editingId]) : undefined), [entryOn, editingId, watchEntry]);
+  const loaded = editingId ? entryEdit?.entries[editingId] : undefined;
+  // Filled once per opening, so a later update never wipes what staff typed.
+  useEffect(() => {
+    if (!entryOn || !editingId || entryFor === editingId || loaded === undefined) return;
+    setEntryFor(editingId);
+    setEntryDraft(loaded ? { youtubeUrl: loaded.youtubeUrl ?? '', sections: { ...(loaded.sections ?? {}) } } : null);
+  }, [entryOn, editingId, entryFor, loaded]);
 
   // Wednesday test, step 1.5: a team needs a booth, or no judge will ever score it.
   const boothMissing = (name: string, booth: string): string | null => {
@@ -126,9 +163,22 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
       boothCategory: team.boothCategory || NO_BOOTH,
     });
     setMessage('');
+    setEntryFor(null);
+    setEntryDraft(null);
   };
 
-  const saveEdit = (e: React.FormEvent) => {
+  // The entry to save: null when nothing in it changed (or it can't change).
+  const entryChange = (): EntryDraft | null => {
+    if (!entryOn || !editingId || entryFor !== editingId || !entryDraft || !loaded || entryEdit!.locked) return null;
+    const youtubeUrl = entryDraft.youtubeUrl.trim();
+    const sections = Object.fromEntries(Object.entries({ ...loaded.sections, ...entryDraft.sections }).map(([k, v]) => [k, (v ?? '').trim()]));
+    const same =
+      youtubeUrl === (loaded.youtubeUrl ?? '') &&
+      Object.keys({ ...loaded.sections, ...sections }).every((k) => (loaded.sections?.[k] ?? '').trim() === (sections[k] ?? ''));
+    return same ? null : { youtubeUrl, sections };
+  };
+
+  const saveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingId) return;
     const name = edit.name.trim();
@@ -142,6 +192,29 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
       setMessage(noBooth);
       return;
     }
+    const change = entryChange();
+    if (change) {
+      if (!change.youtubeUrl) {
+        setMessage(`Add a video link for ${name}.`);
+        return;
+      }
+      const linkProblem = videoLinkProblem(change.youtubeUrl);
+      if (linkProblem) {
+        setMessage(`Not saved: the video link ${linkProblem}`);
+        return;
+      }
+      if (entryTooBig({ challenge: loaded!.challenge ?? '', ...change })) {
+        setMessage(`Not saved: ${name} has too much text (over 900 KB). Shorten the sections.`);
+        return;
+      }
+      setSaving(true);
+      const problem = await entryEdit!.save(editingId, change);
+      setSaving(false);
+      if (problem) {
+        setMessage(`Not saved: ${problem}`);
+        return;
+      }
+    }
     storageService.updateTeam(editingId, {
       name,
       founderNames: edit.founderNames.trim() || undefined,
@@ -149,8 +222,51 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
       boothCategory: group(edit.boothCategory),
     });
     setEditingId(null);
+    setEntryFor(null);
+    setEntryDraft(null);
     setMessage(`${name} saved.`);
     refresh();
+  };
+
+  const entryFields = (team: Team) => {
+    if (!entryOn) return null;
+    if (entryFor !== team.id)
+      return <p className="text-[11px] text-tac-stone-400">Loading the video and written sections...</p>;
+    if (!entryDraft) return <p className="text-[11px] text-tac-stone-400">{NO_ENTRY_NOTE}</p>;
+    const locked = entryEdit!.locked;
+    const sections = [...entryEdit!.sections].sort((a, b) => a.order - b.order);
+    return (
+      <>
+        {locked && (
+          <p role="note" className="text-[11px] font-semibold text-amber-400">
+            {ENTRY_LOCKED_NOTE}
+          </p>
+        )}
+        <label className="block text-[11px] text-tac-stone-300 font-semibold">
+          Video link
+          <input
+            aria-label={`Video link for ${team.name}`}
+            value={entryDraft.youtubeUrl}
+            readOnly={locked}
+            onChange={(e) => setEntryDraft({ ...entryDraft, youtubeUrl: e.target.value })}
+            className={`${inputClass} mt-1 font-normal ${locked ? 'opacity-60' : ''}`}
+          />
+        </label>
+        {sections.map((s) => (
+          <label key={s.key} className="block text-[11px] text-tac-stone-300 font-semibold">
+            {s.heading}
+            <textarea
+              aria-label={`${s.heading} for ${team.name}`}
+              rows={4}
+              value={entryDraft.sections[s.key] ?? ''}
+              readOnly={locked}
+              onChange={(e) => setEntryDraft({ ...entryDraft, sections: { ...entryDraft.sections, [s.key]: e.target.value } })}
+              className={`${inputClass} mt-1 font-normal ${locked ? 'opacity-60' : ''}`}
+            />
+          </label>
+        ))}
+      </>
+    );
   };
 
   // Moving booth straight from the list, without opening the edit form.
@@ -182,7 +298,9 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
         </div>
         <p className="text-xs text-tac-stone-400 mt-1">
           {hideBooths
-            ? 'Add a team, fix a name, or remove a no-show. Every judge scores every team.'
+            ? entryOn
+              ? "Add a team, fix a name, a video link or a written section, or remove a no-show. Every judge scores every team."
+              : 'Add a team, fix a name, or remove a no-show. Every judge scores every team.'
             : 'Add a team, fix a name, move a team to another booth, or remove a no-show.'}
           {/* Schools and regions are for the Give Classic bonus: Magic City
               Classic only. EH (booths hidden) shows neither. */}
@@ -264,17 +382,23 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
               {!hideBooths && (
                 <BoothSelect value={edit.boothCategory} booths={booths} onChange={(v) => setEdit({ ...edit, boothCategory: v })} label={`Booth for ${team.name}`} />
               )}
+              {entryOn && <div className="sm:col-span-2 xl:col-span-5 space-y-2 order-last">{entryFields(team)}</div>}
               <div className="flex gap-1">
                 <button
                   type="submit"
+                  disabled={saving}
                   className="flex-1 px-3 py-1.5 bg-tac-gold-700 hover:bg-tac-gold-600 text-tac-ink-900 font-bold text-xs rounded-xs flex items-center justify-center space-x-1"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Save</span>
+                  <span>{saving ? 'Saving...' : 'Save'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setEditingId(null)}
+                  onClick={() => {
+                    setEditingId(null);
+                    setEntryFor(null);
+                    setEntryDraft(null);
+                  }}
                   className="px-2 py-1.5 text-tac-stone-400 hover:text-white text-xs rounded-xs border border-tac-ink-700"
                   aria-label="Cancel"
                 >

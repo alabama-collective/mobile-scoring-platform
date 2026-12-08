@@ -141,6 +141,11 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const colName = (i: number): string => (i >= 26 ? colName(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + (i % 26));
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
 
+// A team's entry over 900 KB is refused, by the upload and by the Teams pencil
+// alike (a Firestore record holds at most 1 MiB).
+export const entryTooBig = (entry: { challenge: string; youtubeUrl: string; sections: Record<string, string> }): boolean =>
+  bytes(entry) > MAX_TEAM_BYTES;
+
 export const planEhUpload = (book: Record<string, Rows>, idStamp = Date.now()): EhUploadPlan => {
   const problems: string[] = [];
   const notes: string[] = [];
@@ -236,7 +241,7 @@ export const planEhUpload = (book: Record<string, Rows>, idStamp = Date.now()): 
         if (!text[s.section.key] && name) notes.push(`${name} has no text for "${s.section.heading}".`);
       }
       const entry = { challenge: challenge ?? typed, youtubeUrl, sections: text };
-      if (bytes(entry) > MAX_TEAM_BYTES)
+      if (entryTooBig(entry))
         problems.push(`${place}: ${name || 'this team'} has too much text (over 900 KB). Shorten the sections.`);
 
       teams.push({ id: `team-${idStamp}-${teams.length + 1}`, name, college, teamSize, ...entry });

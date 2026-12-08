@@ -1073,6 +1073,29 @@ const watchEntry = entryWatcher(
 );
 export const watchEntries = (teamIds: string[]): (() => void) => (db ? watchEntry(teamIds) : () => {});
 
+// Staff: fix a team's video link and written sections from the Teams pencil
+// (EH Round 1). Only entries/{teamId} changes: the challenge stays, and the
+// team id, scores, "score is in" marks and finale picks are never touched, so
+// scores stay with the team. Judges' phones listen to the entry, so they see
+// the fix without reloading. firestore.rules already lets staff (and only
+// staff) update these keys. Returns null when saved, or why it wasn't.
+export const saveEntry = async (
+  teamId: string,
+  entry: { youtubeUrl: string; sections: Record<string, string> }
+): Promise<string | null> => {
+  if (!db || !state.isStaff) return 'Sign in as staff to change a team\'s video or written sections.';
+  try {
+    await updateDoc(doc(db, 'entries', teamId), {
+      youtubeUrl: entry.youtubeUrl,
+      sections: entry.sections,
+      updatedAt: serverTimestamp(),
+    });
+    return null;
+  } catch (e) {
+    return plainMessage(e);
+  }
+};
+
 // ---- Grace period ------------------------------------------------------------
 
 // Staff: give these judges until untilIso, in one save on the round's record

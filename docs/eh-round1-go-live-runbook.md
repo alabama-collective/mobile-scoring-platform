@@ -123,6 +123,10 @@ Step by step, for one person running it alone. "Admin page" is the staff page (C
 5. Check on one phone: the judge link, "I'm a judge", your test judge's name, the PIN. You should see the teams. Sign out.
 6. **No floor helpers during Round 1.** The reset does not empty the floor support list, so last event's people are still on it. Admin page, **Floor support access** → **Show the list** → press the bin (**Remove**) next to every name until the list is empty.
 
+### Dec 18 to Jan 5: during Round 1 judging
+
+1. A wrong video link or a typo in a written section: admin page, **Teams**, press the pencil next to the team, fix **Video link** or the section, press **Save**. Judges see the fix without reloading. If the change matters to how the team is scored, tell that team's judges. This locks once Round 1's results are confirmed. Never re-upload or reset to fix a team: that deletes every score.
+
 ### Jan 6 to 7: close Round 1 and choose the Top 10
 
 1. Scoring stopped by itself at 5:00 PM CT on Jan 5.
