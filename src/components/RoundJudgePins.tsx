@@ -55,7 +55,7 @@ const JudgePinRow: React.FC<{
       <span className="flex items-center gap-3 min-w-0">
         <span className="font-bold text-white">{judge.name}</span>
         {pin === undefined ? (
-          <span className="text-amber-300">{finale ? "No PIN yet: not on this round's list" : 'No PIN yet: not on the Round 1 list'}</span>
+          <span className="text-amber-300">{finale ? 'No PIN yet: save one here' : 'No PIN yet: not on the Round 1 list'}</span>
         ) : (
           <span className="font-mono tracking-widest text-tac-stone-200" aria-label={`PIN for ${judge.name}`}>
             {showPins ? pin : '••••'}
