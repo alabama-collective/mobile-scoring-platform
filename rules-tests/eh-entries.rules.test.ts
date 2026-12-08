@@ -143,6 +143,46 @@ describe('entries: staff and PIN-signed-in judges can read, only staff write', (
   });
 });
 
+// The Teams pencil (EH): TAC PM fixes a team's video link and written
+// sections during judging. The app saves only youtubeUrl, sections and
+// updatedAt to the existing entry. No rules change: the rules above already
+// allow exactly this for staff, and nobody else.
+describe('Teams pencil: staff fix a video link or written section', () => {
+  beforeEach(upload);
+  const helperDb = (email: string) =>
+    env.authenticatedContext(`g-${email}`, { email, email_verified: true, firebase: { sign_in_provider: 'google.com' } }).firestore();
+  const fix = () => ({
+    youtubeUrl: 'https://youtu.be/dQw4w9WgXcQ',
+    sections: { ...writes.entries[0].data.sections, [writes.round1Sections[0].key]: 'Fixed practice text.' },
+    updatedAt: serverTimestamp(),
+  });
+
+  it('staff can update just the link and sections; the challenge stays', async () => {
+    await assertSucceeds(updateDoc(doc(staffDb(), `entries/${teamId}`), fix()));
+    const after = (await getDoc(doc(staffDb(), `entries/${teamId}`))).data()!;
+    if (after.challenge !== writes.entries[0].data.challenge) throw new Error('the challenge changed');
+    if (after.youtubeUrl !== 'https://youtu.be/dQw4w9WgXcQ') throw new Error('the link was not saved');
+  });
+
+  it('a PIN-signed-in judge, floor helpers at both access levels, an anonymous phone and someone not signed in cannot', async () => {
+    await signInPhoneA();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `${COMP}/viewers/round1.helper@example.com`), { scope: 'round1' });
+      await setDoc(doc(ctx.firestore(), `${COMP}/viewers/finale.helper@example.com`), { scope: 'all' });
+    });
+    await assertFails(updateDoc(doc(phoneA(), `entries/${teamId}`), fix()));
+    await assertFails(updateDoc(doc(helperDb('round1.helper@example.com'), `entries/${teamId}`), fix()));
+    await assertFails(updateDoc(doc(helperDb('finale.helper@example.com'), `entries/${teamId}`), fix()));
+    await assertFails(updateDoc(doc(env.authenticatedContext('phone-b', { firebase: { sign_in_provider: 'anonymous' } }).firestore(), `entries/${teamId}`), fix()));
+    await assertFails(updateDoc(doc(strangerDb(), `entries/${teamId}`), fix()));
+  });
+
+  it('an update that adds any other field is refused, even for staff', async () => {
+    await assertFails(updateDoc(doc(staffDb(), `entries/${teamId}`), { ...fix(), college: 'Example College' }));
+    await assertFails(updateDoc(doc(staffDb(), `entries/${teamId}`), { ...fix(), sections: 'not a map' }));
+  });
+});
+
 describe('entriesPrivate: staff only', () => {
   beforeEach(upload);
 

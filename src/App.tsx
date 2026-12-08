@@ -19,6 +19,7 @@ import {
   startGrace,
   endGrace,
   watchEntries,
+  saveEntry,
   watchSignedInDevices,
   signOutJudgeEverywhere,
 } from './services/cloud';
@@ -675,7 +676,24 @@ export const App: React.FC = () => {
             />
 
             {/* Team editor (MSP-43) */}
-            <TeamEditor competition={competition} onUpdateCompetition={setCompetition} hideBooths={hideBooths} />
+            {/* EH: the pencil also fixes a team's video link and written
+                sections, until Round 1's results are confirmed. */}
+            <TeamEditor
+              competition={competition}
+              onUpdateCompetition={setCompetition}
+              hideBooths={hideBooths}
+              entryEdit={
+                cloud.enabled
+                  ? {
+                      sections: cloud.round1Sections ?? [],
+                      entries: cloud.entries ?? {},
+                      watch: watchEntries,
+                      save: saveEntry,
+                      locked: !!competition.rounds.find((r) => r.roundType === 'booth')?.isResultsFinalized,
+                    }
+                  : undefined
+              }
+            />
 
             {/* Floor support access (TAC PM, Oct 20) */}
             <FloorSupportViewers enabled={cloud.enabled} viewers={cloud.viewers} onSave={saveViewer} onRemove={removeViewer} />
