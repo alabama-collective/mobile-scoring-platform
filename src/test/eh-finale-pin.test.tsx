@@ -279,7 +279,9 @@ describe('Finale PINs on the admin page', () => {
     expect(within(section).queryByLabelText('Judge name')).not.toBeInTheDocument();
     expect(within(section).queryByRole('form', { name: 'Scores due' })).not.toBeInTheDocument();
     expect(within(section).queryByText(/No close time is set/)).not.toBeInTheDocument();
-    expect(within(section).getByText(/No PIN yet: not on this round's list/)).toBeInTheDocument();
+    // A judge ticked for the round but with no PIN yet: say what to do.
+    expect(within(section).getByText('No PIN yet: save one here')).toBeInTheDocument();
+    expect(within(section).queryByText(/not on this round's list/)).not.toBeInTheDocument();
 
     fireEvent.click(within(section).getByRole('button', { name: 'Show PINs' }));
     expect(within(section).getByLabelText('PIN for Judge C')).toHaveTextContent('1357');
