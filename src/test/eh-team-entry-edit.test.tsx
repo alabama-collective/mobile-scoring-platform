@@ -133,7 +133,7 @@ describe('Teams pencil, EH: video link and the 7 written sections', () => {
     expect(screen.queryByLabelText(/^Video link for/)).not.toBeInTheDocument();
   });
 
-  it('saves only the video link and sections; the team id, scores and finale picks stay as they are', async () => {
+  it('saves only the entry (challenge, video link, sections); the team id, scores and finale picks stay as they are', async () => {
     const comp = ehCompetition();
     storageService.submitJudgeScore({
       judgeId: 'judge-a',
@@ -150,8 +150,8 @@ describe('Teams pencil, EH: video link and the 7 written sections', () => {
     await save();
     const want = { ...entry().sections, [sectionKey('Community Value and Trust')]: 'Fixed practice text.' };
     expect(saveEntry).toHaveBeenCalledTimes(1);
-    expect(saveEntry).toHaveBeenCalledWith('team-example-1', { youtubeUrl: NEW_LINK, sections: want });
-    expect(Object.keys(saveEntry.mock.calls[0][1]).sort()).toEqual(['sections', 'youtubeUrl']);
+    expect(saveEntry).toHaveBeenCalledWith('team-example-1', { challenge: 'Future-Ready Alabama', youtubeUrl: NEW_LINK, sections: want });
+    expect(Object.keys(saveEntry.mock.calls[0][1]).sort()).toEqual(['challenge', 'sections', 'youtubeUrl']);
     expect(screen.getByRole('status')).toHaveTextContent('Team Example 1 saved.');
     const after = storageService.getCompetition();
     expect(after.teams.map((t) => t.id)).toEqual(['team-example-1', 'team-example-2', 'team-example-3']);
@@ -291,6 +291,11 @@ describe('Staff page wiring', () => {
     fireEvent.change(link(), { target: { value: NEW_LINK } });
     await save();
     if (locked) expect(saveEntry).not.toHaveBeenCalled();
-    else expect(saveEntry).toHaveBeenCalledWith('team-example-1', { youtubeUrl: NEW_LINK, sections: entry().sections });
+    else
+      expect(saveEntry).toHaveBeenCalledWith('team-example-1', {
+        challenge: 'Future-Ready Alabama',
+        youtubeUrl: NEW_LINK,
+        sections: entry().sections,
+      });
   });
 });

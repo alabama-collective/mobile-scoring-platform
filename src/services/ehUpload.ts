@@ -122,6 +122,61 @@ export const sectionKey = (heading: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
+// EH Round 1 hand entry (no upload): the three challenges and the seven
+// written sections, exactly as on the EH sheet. The keys are the ones the
+// upload makes from the same column headers, so either way gives the same
+// entries.
+export const EH_CHALLENGES = ['Talent Without Barriers', 'Healthy Communities, Smarter Access', 'Future-Ready Alabama'];
+export const EH_SECTION_HEADINGS = [
+  'Challenge Summary',
+  'Community or User Overview',
+  'AI-Driven Solution',
+  'Responsible and Ethical AI Use',
+  'How the Venture Will Operate',
+  'Community Value and Trust',
+  'Sustainability and Local Impact',
+];
+export const EH_ROUND1_SECTIONS: Round1Section[] = EH_SECTION_HEADINGS.map((heading, i) => ({
+  key: sectionKey(heading),
+  heading,
+  order: i + 1,
+}));
+
+// "Set up Round 1 for hand entry": what the upload did to the competition
+// record, without any teams or judges. The one team group "Round 1", the
+// title, date line, place and Round 1's name, and the EH Round 1 rubric
+// (only if Round 1 has another rubric, so edits to its point definitions
+// stay). Every Round 1 team and judge joins the group, so every judge
+// scores every team. Finale rounds and finale judges are not touched.
+export const handEntrySetup = (comp: Competition): Competition => {
+  const round1 = comp.rounds.find((r) => r.roundType === 'booth');
+  if (!round1) return comp;
+  return {
+    ...comp,
+    name: EH_TITLE,
+    date: EH_DATE,
+    location: EH_LOCATION,
+    rounds: comp.rounds.map((r) =>
+      r.id === round1.id
+        ? {
+            ...r,
+            name: EH_ROUND1_NAME,
+            ...(r.rubric.id === EH_ROUND1_RUBRIC.id ? {} : { rubric: EH_ROUND1_RUBRIC }),
+            boothCategories: [EH_GROUP],
+            boothDetails: {},
+          }
+        : r
+    ),
+    teams: comp.teams.map((t) => (t.boothCategory === EH_GROUP ? t : { ...t, boothCategory: EH_GROUP })),
+    judges: comp.judges.map((j) => (j.roster === 'finale' || j.boothAssigned === EH_GROUP ? j : { ...j, boothAssigned: EH_GROUP })),
+  };
+};
+
+// The button shows while anything above is missing, or there are no section
+// headings yet.
+export const handEntrySetupNeeded = (comp: Competition, sections: Round1Section[]): boolean =>
+  !sections.length || JSON.stringify(handEntrySetup(comp)) !== JSON.stringify(comp);
+
 // Why a link isn't one YouTube video, in words the student coordinator can
 // pass on as they are. null: it plays on the judge screen (the same rule,
 // youtubeId, so the two never disagree).

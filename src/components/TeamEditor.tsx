@@ -6,7 +6,7 @@ import { REGION_NAMES, regionForSchool } from '../services/regions';
 import { REGIONS } from '../config/regions';
 import { Building2, Plus, Trash2, Pencil, Check, X } from 'lucide-react';
 import type { EhEntry } from '../services/pitchVideo';
-import { entryTooBig, videoLinkProblem, type Round1Section } from '../services/ehUpload';
+import { EH_CHALLENGES, entryTooBig, videoLinkProblem, type Round1Section } from '../services/ehUpload';
 
 // MSP-43: staff add and fix teams themselves, also after the freeze:
 // rename, set the team lead and school, move to another booth, remove a no-show.
@@ -18,27 +18,36 @@ interface TeamEditorProps {
   // EH Round 1 (a PIN round): one group, no booths. No booth picker, and a
   // new team joins the one group so every judge scores it.
   hideBooths?: boolean;
-  // EH Round 1: the pencil also fixes a team's video link and written
-  // sections (entries/{teamId}), during judging too. Read-only once Round 1's
-  // results are confirmed, so they match what the judges saw.
+  // EH Round 1: the pencil also fills in or fixes a team's video link,
+  // challenge and written sections (entries/{teamId}), during judging too.
+  // Read-only once Round 1's results are confirmed, so they match what the
+  // judges saw.
   entryEdit?: TeamEntryEdit;
+  // EH Round 1 hand entry (no upload): "Set up Round 1 for hand entry", shown
+  // while the team group or the section headings are missing. run returns
+  // the message to show.
+  handEntrySetup?: { needed: boolean; run: () => Promise<string> };
 }
 
 export interface TeamEntryEdit {
   sections: Round1Section[];
   entries: Record<string, EhEntry | null>;
   watch: (teamIds: string[]) => () => void;
-  save: (teamId: string, entry: { youtubeUrl: string; sections: Record<string, string> }) => Promise<string | null>;
+  save: (teamId: string, entry: EntryDraft) => Promise<string | null>;
   locked: boolean;
 }
 
 export const ENTRY_LOCKED_NOTE = "Round 1 results are confirmed, so the video and written sections can't change.";
-export const NO_ENTRY_NOTE = 'This team has no video or written sections yet. The EH upload adds them.';
+export const NO_ENTRY_NOTE = 'No video, challenge or written sections yet. Fill them in and press Save.';
+export const SET_UP_BUTTON = 'Set up Round 1 for hand entry';
 
 interface EntryDraft {
+  challenge: string;
   youtubeUrl: string;
   sections: Record<string, string>;
 }
+
+const EMPTY_ENTRY: EntryDraft = { challenge: '', youtubeUrl: '', sections: {} };
 
 const inputClass =
   'w-full bg-tac-ink-950 border border-tac-ink-700 text-xs text-white rounded-xs px-2.5 py-1.5 focus:outline-none focus:border-tac-gold-700';
@@ -93,7 +102,7 @@ const RegionTag: React.FC<{ school?: string }> = ({ school }) => {
   );
 };
 
-export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCompetition, hideBooths = false, entryEdit }) => {
+export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCompetition, hideBooths = false, entryEdit, handEntrySetup }) => {
   const booths = boothList(competition);
   // With booths hidden, every team is in the one group.
   const group = (picked: string) => (hideBooths ? booths[0] ?? picked : picked);
@@ -104,6 +113,7 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
   const [entryDraft, setEntryDraft] = useState<EntryDraft | null>(null);
   const [entryFor, setEntryFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [settingUp, setSettingUp] = useState(false);
   const refresh = () => onUpdateCompetition(storageService.getCompetition());
 
   // EH only: the team being edited has its entry loaded (staff may read it).
@@ -115,13 +125,18 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
   useEffect(() => {
     if (!entryOn || !editingId || entryFor === editingId || loaded === undefined) return;
     setEntryFor(editingId);
-    setEntryDraft(loaded ? { youtubeUrl: loaded.youtubeUrl ?? '', sections: { ...(loaded.sections ?? {}) } } : null);
+    // No entry yet (a team entered by hand): empty fields, and Save creates it.
+    setEntryDraft(
+      loaded
+        ? { challenge: loaded.challenge ?? '', youtubeUrl: loaded.youtubeUrl ?? '', sections: { ...(loaded.sections ?? {}) } }
+        : { ...EMPTY_ENTRY, sections: {} }
+    );
   }, [entryOn, editingId, entryFor, loaded]);
 
   // Wednesday test, step 1.5: a team needs a booth, or no judge will ever score it.
   const boothMissing = (name: string, booth: string): string | null => {
     if (booth) return null;
-    if (hideBooths) return `Round 1 has no team group yet, so ${name} can't be added. The EH upload sets it up: run it first.`;
+    if (hideBooths) return `Round 1 has no team group yet, so ${name} can't be added. Press "${SET_UP_BUTTON}" first.`;
     return booths.length
       ? `Pick a booth for ${name}. A team needs a booth so its judges can score it.`
       : `Add a booth first (Booths, in Competition Rounds), then add ${name}.`;
@@ -143,15 +158,27 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
       setMessage(noBooth);
       return;
     }
-    storageService.addTeam({
+    const added = storageService.addTeam({
       name,
       founderNames: draft.founderNames.trim() || undefined,
       school: draft.school || undefined,
       boothCategory: group(draft.boothCategory),
     });
     setDraft(emptyDraft);
-    setMessage(`${name} added.`);
     refresh();
+    // EH hand entry: the new team's pencil opens straight away, so its video,
+    // challenge and sections go in at once.
+    if (entryOn) {
+      startEdit(added);
+      setMessage(`${name} added. Add its video link, challenge and written sections, then press Save.`);
+    } else setMessage(`${name} added.`);
+  };
+
+  const runSetup = async () => {
+    if (!handEntrySetup) return;
+    setSettingUp(true);
+    setMessage(await handEntrySetup.run());
+    setSettingUp(false);
   };
 
   const startEdit = (team: Team) => {
@@ -168,14 +195,18 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
   };
 
   // The entry to save: null when nothing in it changed (or it can't change).
+  // A team with no entry yet and every field left empty saves no entry.
   const entryChange = (): EntryDraft | null => {
-    if (!entryOn || !editingId || entryFor !== editingId || !entryDraft || !loaded || entryEdit!.locked) return null;
+    if (!entryOn || !editingId || entryFor !== editingId || !entryDraft || loaded === undefined || entryEdit!.locked) return null;
+    const base = loaded ?? EMPTY_ENTRY;
+    const challenge = entryDraft.challenge.trim();
     const youtubeUrl = entryDraft.youtubeUrl.trim();
-    const sections = Object.fromEntries(Object.entries({ ...loaded.sections, ...entryDraft.sections }).map(([k, v]) => [k, (v ?? '').trim()]));
+    const sections = Object.fromEntries(Object.entries({ ...base.sections, ...entryDraft.sections }).map(([k, v]) => [k, (v ?? '').trim()]));
     const same =
-      youtubeUrl === (loaded.youtubeUrl ?? '') &&
-      Object.keys({ ...loaded.sections, ...sections }).every((k) => (loaded.sections?.[k] ?? '').trim() === (sections[k] ?? ''));
-    return same ? null : { youtubeUrl, sections };
+      challenge === (base.challenge ?? '') &&
+      youtubeUrl === (base.youtubeUrl ?? '') &&
+      Object.keys({ ...base.sections, ...sections }).every((k) => (base.sections?.[k] ?? '').trim() === (sections[k] ?? ''));
+    return same ? null : { challenge, youtubeUrl, sections };
   };
 
   const saveEdit = async (e: React.FormEvent) => {
@@ -194,6 +225,10 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
     }
     const change = entryChange();
     if (change) {
+      if (!change.challenge) {
+        setMessage(`Pick a challenge for ${name}.`);
+        return;
+      }
       if (!change.youtubeUrl) {
         setMessage(`Add a video link for ${name}.`);
         return;
@@ -203,7 +238,7 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
         setMessage(`Not saved: the video link ${linkProblem}`);
         return;
       }
-      if (entryTooBig({ challenge: loaded!.challenge ?? '', ...change })) {
+      if (entryTooBig(change)) {
         setMessage(`Not saved: ${name} has too much text (over 900 KB). Shorten the sections.`);
         return;
       }
@@ -215,12 +250,24 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
         return;
       }
     }
-    storageService.updateTeam(editingId, {
+    // The competition record is written only if the team's own details
+    // changed. A video, challenge or section change writes only the entry, so
+    // it can never undo another staff member's change to the teams list.
+    const team = competition.teams.find((t) => t.id === editingId);
+    const details = {
       name,
       founderNames: edit.founderNames.trim() || undefined,
       school: edit.school || undefined,
       boothCategory: group(edit.boothCategory),
-    });
+    };
+    if (
+      !team ||
+      team.name !== details.name ||
+      (team.founderNames || undefined) !== details.founderNames ||
+      (team.school || undefined) !== details.school ||
+      (team.boothCategory || '') !== (details.boothCategory || '')
+    )
+      storageService.updateTeam(editingId, details);
     setEditingId(null);
     setEntryFor(null);
     setEntryDraft(null);
@@ -232,16 +279,37 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
     if (!entryOn) return null;
     if (entryFor !== team.id)
       return <p className="text-[11px] text-tac-stone-400">Loading the video and written sections...</p>;
-    if (!entryDraft) return <p className="text-[11px] text-tac-stone-400">{NO_ENTRY_NOTE}</p>;
+    if (!entryDraft) return null;
     const locked = entryEdit!.locked;
     const sections = [...entryEdit!.sections].sort((a, b) => a.order - b.order);
+    const current = entryDraft.challenge;
     return (
       <>
-        {locked && (
+        {locked ? (
           <p role="note" className="text-[11px] font-semibold text-amber-400">
             {ENTRY_LOCKED_NOTE}
           </p>
+        ) : (
+          loaded === null && <p className="text-[11px] text-tac-stone-400">{NO_ENTRY_NOTE}</p>
         )}
+        <label className="block text-[11px] text-tac-stone-300 font-semibold">
+          Challenge
+          <select
+            aria-label={`Challenge for ${team.name}`}
+            value={current}
+            disabled={locked}
+            onChange={(e) => setEntryDraft({ ...entryDraft, challenge: e.target.value })}
+            className={`${inputClass} mt-1 font-normal ${locked ? 'opacity-60' : ''}`}
+          >
+            <option value="">Pick a challenge</option>
+            {EH_CHALLENGES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+            {current && !EH_CHALLENGES.includes(current) && <option value={current}>{current}</option>}
+          </select>
+        </label>
         <label className="block text-[11px] text-tac-stone-300 font-semibold">
           Video link
           <input
@@ -299,7 +367,7 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
         <p className="text-xs text-tac-stone-400 mt-1">
           {hideBooths
             ? entryOn
-              ? "Add a team, fix a name, a video link or a written section, or remove a no-show. Every judge scores every team."
+              ? "Add a team and its video link, challenge and written sections, fix any of them, or remove a no-show. Every judge scores every team."
               : 'Add a team, fix a name, or remove a no-show. Every judge scores every team.'
             : 'Add a team, fix a name, move a team to another booth, or remove a no-show.'}
           {/* Schools and regions are for the Give Classic bonus: Magic City
@@ -313,6 +381,22 @@ export const TeamEditor: React.FC<TeamEditorProps> = ({ competition, onUpdateCom
           )}
         </p>
       </div>
+
+      {hideBooths && handEntrySetup?.needed && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-amber-200 bg-amber-950/60 border border-amber-800 rounded-xs px-3 py-2">
+          <span className="flex-1 min-w-[12rem]">
+            Round 1 isn't set up for teams entered by hand yet: it needs its team group and the written section headings.
+          </span>
+          <button
+            type="button"
+            onClick={runSetup}
+            disabled={settingUp}
+            className="px-2.5 py-1 bg-tac-gold-500 hover:bg-tac-gold-400 text-tac-ink-950 font-bold rounded-xs"
+          >
+            {settingUp ? 'Setting up...' : SET_UP_BUTTON}
+          </button>
+        </div>
+      )}
 
       <form
         onSubmit={handleAdd}

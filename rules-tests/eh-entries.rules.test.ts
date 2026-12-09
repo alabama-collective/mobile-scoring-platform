@@ -13,10 +13,10 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { readXlsx } from '../scripts/xlsx';
 import { PRACTICE_SHEET_PATH } from '../scripts/ehPracticeSheet';
-import { ehUploadWrites, planEhUpload } from '../src/services/ehUpload';
+import { EH_ROUND1_SECTIONS, ehUploadWrites, planEhUpload } from '../src/services/ehUpload';
 import { INITIAL_COMPETITION } from '../src/data/seedData';
 
 const COMP = 'competitions/main';
@@ -180,6 +180,67 @@ describe('Teams pencil: staff fix a video link or written section', () => {
   it('an update that adds any other field is refused, even for staff', async () => {
     await assertFails(updateDoc(doc(staffDb(), `entries/${teamId}`), { ...fix(), college: 'Example College' }));
     await assertFails(updateDoc(doc(staffDb(), `entries/${teamId}`), { ...fix(), sections: 'not a map' }));
+  });
+});
+
+describe('Hand entry (no upload): staff create a team\'s entry from the Teams pencil', () => {
+  const helperDb = (email: string) =>
+    env.authenticatedContext(`g-${email}`, { email, email_verified: true, firebase: { sign_in_provider: 'google.com' } }).firestore();
+  const handTeam = 'team-1765900000000-ab12c';
+  const created = () => ({
+    challenge: 'Talent Without Barriers',
+    youtubeUrl: 'https://youtu.be/dQw4w9WgXcQ',
+    sections: Object.fromEntries(EH_ROUND1_SECTIONS.map((s) => [s.key, `Typed by TAC PM: ${s.heading}.`])),
+    updatedAt: serverTimestamp(),
+  });
+
+  it('staff set up Round 1 (team group, the 7 headings) and add a team in a transaction', async () => {
+    const db = staffDb();
+    await assertSucceeds(updateDoc(doc(db, COMP), { round1Sections: EH_ROUND1_SECTIONS }));
+    await assertSucceeds(
+      runTransaction(db, async (tx) => {
+        const comp = (await tx.get(doc(db, COMP))).data()!.competition;
+        const next = { ...comp, teams: [...comp.teams, { id: handTeam, name: 'Team Example 1', boothCategory: 'Round 1', bonusPoints: 0 }] };
+        tx.set(doc(db, COMP), { competition: next, updatedAt: serverTimestamp() }, { mergeFields: ['competition', 'updatedAt'] });
+      })
+    );
+    await assertSucceeds(setDoc(doc(db, `${COMP}/private/contacts`), { judgeEmails: { 'judge-x': 'judge.a@example.com' } }, { merge: true }));
+  });
+
+  it('staff can create an entry with exactly challenge, YouTube link, sections and updatedAt, and save it again', async () => {
+    await assertSucceeds(setDoc(doc(staffDb(), `entries/${handTeam}`), created()));
+    await assertSucceeds(setDoc(doc(staffDb(), `entries/${handTeam}`), { ...created(), challenge: 'Future-Ready Alabama' }));
+    const after = (await getDoc(doc(staffDb(), `entries/${handTeam}`))).data()!;
+    if (after.challenge !== 'Future-Ready Alabama' || Object.keys(after.sections).length !== 7) throw new Error('the entry was not saved');
+  });
+
+  it('a new entry with any other field, or sections that are not a map, is refused, even for staff', async () => {
+    await assertFails(setDoc(doc(staffDb(), `entries/${handTeam}`), { ...created(), college: 'Example College' }));
+    await assertFails(setDoc(doc(staffDb(), `entries/${handTeam}`), { ...created(), teamSize: 4 }));
+    await assertFails(setDoc(doc(staffDb(), `entries/${handTeam}`), { ...created(), sections: 'not a map' }));
+  });
+
+  it('a PIN-signed-in judge, floor helpers at both access levels, an anonymous phone and someone not signed in cannot create one', async () => {
+    // A judge entered by hand: staff saved their PIN record, and phone A signed in.
+    await assertSucceeds(
+      setDoc(doc(staffDb(), `rounds/${writes.round1Id}/judges/${judgeId}`), { pin: '0000', name: 'Judge A', updatedAt: serverTimestamp() })
+    );
+    await signInPhoneA();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `${COMP}/viewers/round1.helper@example.com`), { scope: 'round1' });
+      await setDoc(doc(ctx.firestore(), `${COMP}/viewers/finale.helper@example.com`), { scope: 'all' });
+    });
+    await assertFails(setDoc(doc(phoneA(), `entries/${handTeam}`), created()));
+    await assertFails(setDoc(doc(helperDb('round1.helper@example.com'), `entries/${handTeam}`), created()));
+    await assertFails(setDoc(doc(helperDb('finale.helper@example.com'), `entries/${handTeam}`), created()));
+    await assertFails(setDoc(doc(env.authenticatedContext('phone-b', { firebase: { sign_in_provider: 'anonymous' } }).firestore(), `entries/${handTeam}`), created()));
+    await assertFails(setDoc(doc(strangerDb(), `entries/${handTeam}`), created()));
+    // None of them can change the competition record or the headings either.
+    await assertFails(updateDoc(doc(phoneA(), COMP), { round1Sections: EH_ROUND1_SECTIONS }));
+    await assertFails(updateDoc(doc(helperDb('finale.helper@example.com'), COMP), { round1Sections: EH_ROUND1_SECTIONS }));
+    // Once staff create it, the judge's phone can read it.
+    await assertSucceeds(setDoc(doc(staffDb(), `entries/${handTeam}`), created()));
+    await assertSucceeds(getDoc(doc(phoneA(), `entries/${handTeam}`)));
   });
 });
 

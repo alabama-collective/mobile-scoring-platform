@@ -6,6 +6,7 @@
 //
 // npm run practice:sheet writes it to practice/eh-round1-practice-upload.xlsx.
 import type { FixtureSheet } from './xlsxWrite';
+import { EH_CHALLENGES } from '../src/services/ehUpload';
 
 // Big Buck Bunny, the Blender Foundation's open short film, on its official
 // YouTube channel. A public sample, never a real team's pitch.
@@ -30,7 +31,8 @@ export const TEAMS_HEADER = [
   'Notes (staff only, not uploaded)',
 ];
 
-export const CHALLENGES = ['Talent Without Barriers', 'Healthy Communities, Smarter Access', 'Future-Ready Alabama'];
+// The same three challenges as the app's hand entry (src/services/ehUpload.ts).
+export const CHALLENGES = EH_CHALLENGES;
 
 // The sheet's Check column is a formula; the download keeps its last value.
 const check = (row: number) => ({ value: 'OK', formula: `IF(COUNTBLANK(A${row}:L${row})=0,"OK","Missing")` });
