@@ -211,14 +211,14 @@ describe('Judge screen: a Round 1 judge with no group', () => {
 });
 
 describe('Teams editor when Round 1 has no group', () => {
-  it('EH: says to run the EH upload, no "booth"', () => {
+  it('EH: points to "Set up Round 1 for hand entry", no "booth"', () => {
     const c = ehCompetition();
     const comp = { ...c, rounds: c.rounds.map((r) => (r.roundType === 'booth' ? { ...r, boothCategories: [] } : r)), teams: [] };
     storageService.saveCompetition(comp);
     render(<TeamEditor competition={comp} onUpdateCompetition={() => {}} hideBooths />);
     fireEvent.change(screen.getByLabelText('Team name'), { target: { value: 'Team Example 4' } });
     fireEvent.submit(screen.getByLabelText('Team name').closest('form')!);
-    expect(screen.getByRole('status')).toHaveTextContent("Round 1 has no team group yet, so Team Example 4 can't be added. The EH upload sets it up: run it first.");
+    expect(screen.getByRole('status')).toHaveTextContent("Round 1 has no team group yet, so Team Example 4 can't be added. Press \"Set up Round 1 for hand entry\" first.");
     noBooth();
   });
 

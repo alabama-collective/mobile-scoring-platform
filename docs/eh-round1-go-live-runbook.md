@@ -1,6 +1,6 @@
 # EH Round 1 go-live runbook
 
-How to put the EH Round 1 changes live in `tac-mobile-scoring`, test with made-up data, and clear that data before the real upload.
+How to put the EH Round 1 changes live in `tac-mobile-scoring`, test with made-up data, and clear that data before the real teams and judges go in on Dec 16. On Dec 16 two staff enter them by hand on the admin page, with the staff passcode only (section 5). There is no upload on Dec 16.
 
 We're merging early instead of using a separate test site. Read all four sections before starting.
 
@@ -16,8 +16,8 @@ We're merging early instead of using a separate test site. Read all four section
 - **Judge emails.**
 - **The floor-support viewer list.**
 
-**The upload needs a reset first.**
-- `npm run competition:upload` refuses while any team or Round 1 judge exists.
+**Dec 16 starts from a reset.**
+- TAC PM runs it. `npm run competition:upload` (practice only now) also refuses while any team or Round 1 judge exists.
 - `npm run competition:reset` deletes every team, every judge (finale judges too), every booth, every score and "in" record, and the judge emails.
 - **Anything real in there now is wiped, so export it first** (step 1 of section 4).
 - The floor-support viewer list and the rubrics stay.
@@ -54,13 +54,14 @@ We're merging early instead of using a separate test site. Read all four section
    ```
 3. **On the admin page:** mark Round 1 as a PIN round, check the close time, and open the round.
 4. **Test on phones and laptops** as the practice judges, with the practice PINs in the practice sheet.
+5. **To practise hand entry instead:** reset, then follow "Dec 16: hand entry" in section 5 with made-up teams and judges.
 
 **Things to avoid:**
-- **The practice sheet:** keep real names, emails, PINs and videos out of it. Its IDs carry a time stamp, so they never match the real upload's.
+- **The practice sheet:** keep real names, emails, PINs and videos out of it. Its IDs carry a time stamp, so they never match the real teams' and judges'.
 - **The finale and floor-support settings:** leave them alone.
 - **Deadline or grace tests:** put the close time back to **Jan 5, 5:00 PM CT** afterwards and end grace.
 
-## 3. Removing all practice data before the real upload
+## 3. Removing all practice data before Dec 16
 
 1. **Close Round 1.** On the admin page, end grace and close the round. The reset refuses while a round is live.
 2. **Export, then reset.**
@@ -68,12 +69,12 @@ We're merging early instead of using a separate test site. Read all four section
    - The reset removes the practice scores, "in" records, teams, judges and booths, and puts every round back to Draft.
 3. **Clean up what the reset doesn't touch.** It leaves the new EH data. In the Firebase console (project `tac-mobile-scoring`, Firestore Database):
    - **Delete these collections:** `pinAttempts` and `judgeSessions`. Only the console can do this, because no rule lets staff delete them from the app.
-   - **Delete these too:** `entries`, `entriesPrivate`, and `rounds` → Round 1 → `judges` (the practice PINs). The real upload would replace them anyway, but this means no practice data sits there in between.
+   - **Delete these too:** `entries`, `entriesPrivate`, and `rounds` → Round 1 → `judges` (the practice PINs). Hand entry never removes them, so no practice video, text or PIN is left behind.
    - **If you practised the finale with PINs:** also delete `rounds` → Round 2 → `judges` and `rounds` → Round 3 → `judges`, and turn "PIN sign-in for this round" off on the Round 2 and Round 3 tabs. Real finale PINs are set after Round 1 (section 5).
    - **On the Round 1 record under `rounds`:** delete `graceUntil`, and check `closeAt` is Jan 5, 5:00 PM CT (2027-01-05 23:00 UTC). If it isn't, fix it on the admin page.
-   - **Keep:** `pinRounds`, `rubricLimits` and `round1Sections`. The real upload and opening the round rewrite them.
+   - **Keep:** `pinRounds`, `rubricLimits` and `round1Sections`. "Set up Round 1 for hand entry" keeps the section headings if they are there, and writes the 7 standard ones if not; opening the round rewrites `rubricLimits`.
 4. **Clear every test phone and laptop.** Tap "Not you?" or Sign out, or clear the site's data. Sign out removes the judge's PIN-round scores and any kept "Changed on your other device" typing (`tac-score-conflicts`) from the device.
-5. **Run the real upload,** with `--check` first.
+5. **Hand the app over** to the two staff who enter the data (section 5, "Dec 16: hand entry").
 6. **Check in the console:**
    - no practice team or judge names anywhere;
    - `pinAttempts` and `judgeSessions` are empty;
@@ -97,7 +98,7 @@ We're merging early instead of using a separate test site. Read all four section
 3. **Merge the pull request** into `main`. GitHub Pages redeploys within a few minutes. Hard-refresh every device that will be used.
 4. **Practice:** reset, upload the practice sheet, test (section 2).
 5. **Clean up** as in section 3.
-6. **Real upload on Dec 16.** Check it with the round in Draft; the PIN screen already keeps out anyone without a PIN.
+6. **Hand entry on Dec 16** (section 5), with Round 1 in Draft. The PIN screen already keeps out anyone without a PIN.
 7. **Set up the finale rounds and open Round 1 on Dec 16** (section 5). Judging starts Friday, Dec 18.
 
 **A lost or borrowed device:** on the admin page, next to the judge's Unlock, use **Sign out everywhere**. It shows how many devices the judge is signed in on, asks to confirm, and signs them out on all of them. Anything not yet saved on those devices is lost. The judge signs in again with their PIN. For practice clean-up, `judgeSessions` is still deleted in the console (section 3).
@@ -114,18 +115,45 @@ Step by step, for one person running it alone. "Admin page" is the staff page (C
 
 **Never open two rounds at once.** The app refuses to open Round 2 while Round 1 is open, and Round 3 while Round 2 is open.
 
-### Dec 16: before Round 1 judging starts on Dec 18
+### Dec 16 morning: TAC PM hands over a clean app
 
-1. Export, then reset (type RESET), then the real upload, with `--check` first (sections 3 and 4).
-2. On the admin page, Round 1: check "PIN sign-in for this round" is on and "Scores due" is Jan 5, 2027, 5:00 PM CT.
-3. Press **Set up EH Rounds 2 and 3**, then OK. Rounds 2 and 3 appear as Draft, each with the same 100-point rubric as Round 1. The header date line reads "Friday, December 18, 2026 to Tuesday, January 5, 2027".
-4. Round 1: press **Open Round (LIVE)**, then OK. Don't open Round 2 or Round 3.
+1. Export, then reset (type RESET), then the console cleanup (section 3). No upload.
+2. Tell the two staff the app is ready.
+
+### Dec 16: hand entry (two staff, staff passcode only)
+
+No terminal and no Firebase console. Both of you can work at the same time.
+
+**Rules for working together:**
+- **Split the teams between you:** for example, one person takes the first half of the list and the other the second half. Never open the same team's pencil at the same time.
+- **One person only** does the setup button, the close time, opening Round 1, and any rubric or round change.
+- Adding, fixing or removing a team or judge is safe at the same time: each save changes only that team or judge, and the other person's work stays. A team's video, challenge or sections save only that team's entry.
+
+**Steps:**
+1. **Both:** open the staff page and load it twice, so you have the latest version. Sign in with the staff passcode, then go to the admin page and pick **Round 1**.
+2. **One person:** check "PIN sign-in for this round" is on for Round 1 (Judge PINs). It tells the app this is EH; without it you get booths, not hand entry.
+3. **One person:** in **Teams**, press **Set up Round 1 for hand entry**.
+   - It sets up Round 1's team group, the title, the date line "Friday, December 18, 2026 to Tuesday, January 5, 2027", the EH Round 1 rubric (100 points), and the 7 written section headings if there are none.
+   - The message reads "Round 1 is set up for hand entry…", and the button goes away on both laptops.
+4. **Both, for each of your teams:** in **Teams**, type the team name (and team lead, optional), press **Add team**.
+   - The team's pencil opens by itself. Pick its **Challenge**, paste its **Video link** (one YouTube video, starting with `https://`), and paste the 7 written sections.
+   - Press **Save**, and wait for "… saved."
+   - A playlist, a channel or a link without `https://` is refused with the reason, and nothing is saved. Fix it and press Save again.
+   - A section can be left empty; judges then see "No text for this section."
+5. **Both, for each Round 1 judge:** **Judge PINs (Round 1)** → type the judge's name and a 4-digit PIN → **Add**. Use a different PIN for each judge. "N of N judges have a PIN" should count every judge.
+6. **One person:** **Scores due**: Jan 5, 2027, 5:00 PM (Central), then **Save close time**. It should say "Close time saved: Tue, Jan 5, 2027, 5:00 PM CT."
+7. **Check:**
+   - the header date line;
+   - **Teams** shows every team on both laptops;
+   - each team's pencil shows its challenge, video link and 7 sections.
+8. **One person:** press **Set up EH Rounds 2 and 3**, then OK. Rounds 2 and 3 appear as Draft, each with the same 100-point rubric as Round 1.
+9. **One person:** Round 1: press **Open Round (LIVE)**, then OK. Don't open Round 2 or Round 3.
 5. Check on one phone: the judge link, "I'm a judge", your test judge's name, the PIN. You should see the teams. Sign out.
 6. **No floor helpers during Round 1.** The reset does not empty the floor support list, so last event's people are still on it. Admin page, **Floor support access** → **Show the list** → press the bin (**Remove**) next to every name until the list is empty.
 
 ### Dec 18 to Jan 5: during Round 1 judging
 
-1. A wrong video link or a typo in a written section: admin page, **Teams**, press the pencil next to the team, fix **Video link** or the section, press **Save**. Judges see the fix without reloading. If the change matters to how the team is scored, tell that team's judges. This locks once Round 1's results are confirmed. Never re-upload or reset to fix a team: that deletes every score.
+1. A wrong video link, challenge or a typo in a written section: TAC PM, alone. Admin page, **Teams**, press the pencil next to the team, fix **Video link**, **Challenge** or the section, press **Save**. Judges see the fix without reloading. If the change matters to how the team is scored, tell that team's judges. This locks once Round 1's results are confirmed. Never re-upload or reset to fix a team: that deletes every score.
 
 ### Jan 6 to 7: close Round 1 and choose the Top 10
 

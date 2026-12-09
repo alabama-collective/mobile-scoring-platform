@@ -20,6 +20,7 @@ import {
   endGrace,
   watchEntries,
   saveEntry,
+  saveRound1Sections,
   watchSignedInDevices,
   signOutJudgeEverywhere,
 } from './services/cloud';
@@ -52,7 +53,8 @@ import { TeamEditor } from './components/TeamEditor';
 import { FinaleTimerPanel } from './components/FinaleTimer';
 import { FloorStatusPage } from './components/FloorStatusBoard';
 import { FloorSupportViewers } from './components/FloorSupportViewers';
-import { renameBooth, liveRoundsForJudge, finaleOpenBlocked, FINALE_OPEN_BLOCKED, otherFinaleOpen, otherFinaleOpenMessage, setBoothDetails, boothLabel, boothsHidden, judgesToSignIn } from './services/booths';
+import { renameBooth, liveRoundsForJudge, finaleOpenBlocked, FINALE_OPEN_BLOCKED, otherFinaleOpen, otherFinaleOpenMessage, setBoothDetails, boothLabel, boothsHidden, judgesToSignIn, boothList } from './services/booths';
+import { EH_ROUND1_SECTIONS, handEntrySetupNeeded } from './services/ehUpload';
 import { RotateCcw, Calendar, MapPin, LogOut } from 'lucide-react';
 
 type Mode = 'start' | 'judge' | 'staff' | 'status';
@@ -178,7 +180,9 @@ export const App: React.FC = () => {
   // sign-in list) and gets their PIN record under the same judge id.
   const handleAddPinJudge = async (name: string, pin: string) => {
     if (!activeRound) return false;
-    const judge = storageService.addJudge({ name });
+    // EH: a Round 1 judge joins the one team group, so they score every team.
+    const group = hideBooths ? boothList(competition)[0] : undefined;
+    const judge = storageService.addJudge({ name, ...(group ? { boothAssigned: group } : {}) });
     setCompetition(storageService.getCompetition());
     return saveJudgePin(activeRound.id, judge.id, judge.name, pin);
   };
@@ -207,6 +211,23 @@ export const App: React.FC = () => {
     // judges' first saves are never refused for want of it.
     const opened = updatedComp.rounds.find((r) => r.id === roundId);
     if (status === 'live' && opened && cloud.isStaff) void writeRubricLimits(opened);
+  };
+
+  // EH Round 1 hand entry: "Set up Round 1 for hand entry" (Teams panel).
+  // The team group, title, date line and rubric on the competition record,
+  // then the seven section headings if there are none.
+  const handleHandEntrySetup = async (): Promise<string> => {
+    const result = storageService.setUpRound1HandEntry();
+    if (!result.ok)
+      return {
+        'no-round-1': 'There is no Round 1 to set up.',
+        'not-draft': 'Round 1 can only be set up while it is a draft. Set it back to Draft first.',
+        'has-scores': "Round 1 already has scores, so it can't be set up again.",
+      }[result.error];
+    setCompetition(storageService.getCompetition());
+    if (!(cloud.round1Sections ?? []).length && !(await saveRound1Sections(EH_ROUND1_SECTIONS)))
+      return 'Round 1 has its team group, but the section headings were not saved. Check the connection and press the button again.';
+    return 'Round 1 is set up for hand entry: add each team, then fill in its video link, challenge and written sections.';
   };
 
   // EH Pitch Finale: "Set up EH Rounds 2 and 3". A message when refused.
@@ -691,6 +712,11 @@ export const App: React.FC = () => {
                       save: saveEntry,
                       locked: !!competition.rounds.find((r) => r.roundType === 'booth')?.isResultsFinalized,
                     }
+                  : undefined
+              }
+              handEntrySetup={
+                cloud.enabled
+                  ? { needed: handEntrySetupNeeded(competition, cloud.round1Sections ?? []), run: handleHandEntrySetup }
                   : undefined
               }
             />

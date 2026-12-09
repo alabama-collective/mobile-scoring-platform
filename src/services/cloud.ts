@@ -264,38 +264,83 @@ const allRubricLimits = (comp: Competition): Record<string, RubricLimits> =>
     })
   );
 
-const pushCompetition = async (comp: Competition) => {
-  if (!db || !state.isStaff) return;
+// The fields a competition save replaces. Judge emails are kept apart, in
+// the staff-only contacts record.
+const COMPETITION_FIELDS = ['competition', 'liveRounds', 'roundTypes', 'rubricLimits', 'updatedAt'];
+const competitionFields = (comp: Competition) => {
   const emails: Record<string, string> = {};
   const judges = comp.judges.map(({ email, ...rest }) => {
     if (email) emails[rest.id] = email;
     return rest;
   });
+  return {
+    emails,
+    fields: {
+      competition: { ...comp, judges },
+      liveRounds: liveRoundsOf(comp),
+      // The database rules use this to keep the finale from Round 1-only viewers.
+      roundTypes: Object.fromEntries(comp.rounds.map((r) => [r.id, r.roundType])),
+      // EH Round 1: the rubric copy the database checks scores against.
+      // Every rubric save (and every other staff save) writes it.
+      rubricLimits: allRubricLimits(comp),
+      updatedAt: serverTimestamp(),
+    },
+  };
+};
+
+const pushCompetition = async (comp: Competition) => {
+  if (!db || !state.isStaff) return;
+  const { emails } = competitionFields(comp);
   pushesInFlight++;
   try {
     await setDoc(contactsRef(), { judgeEmails: emails, updatedAt: serverTimestamp() });
     // Only these fields are replaced, so the finale timer (its own field,
     // story F) is never wiped by a competition save.
-    await setDoc(
-      compRef(),
-      {
-        competition: { ...comp, judges },
-        liveRounds: liveRoundsOf(comp),
-        // The database rules use this to keep the finale from Round 1-only viewers.
-        roundTypes: Object.fromEntries(comp.rounds.map((r) => [r.id, r.roundType])),
-        // EH Round 1: the rubric copy the database checks scores against.
-        // Every rubric save (and every other staff save) writes it.
-        rubricLimits: allRubricLimits(comp),
-        updatedAt: serverTimestamp(),
-      },
-      { mergeFields: ['competition', 'liveRounds', 'roundTypes', 'rubricLimits', 'updatedAt'] }
-    );
+    await setDoc(compRef(), competitionFields(comp).fields, { mergeFields: COMPETITION_FIELDS });
     setState({ error: undefined });
   } catch (e) {
     setState({ error: plainMessage(e) });
   } finally {
     pushesInFlight--;
   }
+};
+
+// Two staff at once (EH Dec 16 hand entry): adding, fixing or removing a team
+// or judge reads the latest shared record and applies only that change, in a
+// transaction, so one person's save never wipes out another's. The database
+// retries it by itself if the record changed meanwhile. If it can't run (for
+// example, no connection), the whole record is sent as before, which waits
+// for the connection.
+let changesInFlight = 0;
+const changeCompetition = (change: (comp: Competition) => Competition) => {
+  if (!db || !state.isStaff) return;
+  // An edit still waiting to be sent must keep this change too.
+  if (pendingCompetition) pendingCompetition = change(pendingCompetition);
+  const database = db;
+  pushesInFlight++;
+  changesInFlight++;
+  runTransaction(database, async (tx) => {
+    const snap = await tx.get(compRef());
+    if (!snap.exists()) throw new Error('no competition record');
+    const next = change(snap.data().competition as Competition);
+    tx.set(compRef(), competitionFields(next).fields, { mergeFields: COMPETITION_FIELDS });
+    return next;
+  })
+    .then(async (next) => {
+      const { emails } = competitionFields(next);
+      // Only the emails this change knows; the others stay as they are.
+      if (Object.keys(emails).length) await setDoc(contactsRef(), { judgeEmails: emails }, { merge: true });
+      setState({ error: undefined });
+    })
+    .catch(() => queueCompetition(storageService.getCompetition()))
+    .finally(() => {
+      pushesInFlight--;
+      changesInFlight--;
+      // The latest copy the listener has, with everyone's changes, once
+      // nothing of ours is still on its way. (The listener also brings this
+      // change, so an older copy shows only for a moment.)
+      if (!changesInFlight) applyCompetition();
+    });
 };
 
 const flushCompetition = () => {
@@ -814,7 +859,11 @@ export const startCloud = (): void => {
     connectFirestoreEmulator(db, '127.0.0.1', 8080);
   }
 
-  storageService.setCloudHooks({ onCompetitionSaved: queueCompetition, onSubmissionSaved: pushSubmission });
+  storageService.setCloudHooks({
+    onCompetitionSaved: queueCompetition,
+    onSubmissionSaved: pushSubmission,
+    onCompetitionChange: changeCompetition,
+  });
   setState({ enabled: true });
 
   onAuthStateChanged(auth, (u) => {
@@ -1073,19 +1122,22 @@ const watchEntry = entryWatcher(
 );
 export const watchEntries = (teamIds: string[]): (() => void) => (db ? watchEntry(teamIds) : () => {});
 
-// Staff: fix a team's video link and written sections from the Teams pencil
-// (EH Round 1). Only entries/{teamId} changes: the challenge stays, and the
-// team id, scores, "score is in" marks and finale picks are never touched, so
-// scores stay with the team. Judges' phones listen to the entry, so they see
-// the fix without reloading. firestore.rules already lets staff (and only
-// staff) update these keys. Returns null when saved, or why it wasn't.
+// Staff: a team's video link, challenge and written sections from the Teams
+// pencil (EH Round 1). Creates the entry for a team entered by hand, or fixes
+// one, during judging too. Only entries/{teamId} is written, with exactly
+// these four keys: the team id, the competition record, scores, "score is
+// in" marks and finale picks are never touched, so scores stay with the
+// team. Judges' phones listen to the entry, so they see it without
+// reloading. firestore.rules already lets staff (and only staff) create and
+// update these keys. Returns null when saved, or why it wasn't.
 export const saveEntry = async (
   teamId: string,
-  entry: { youtubeUrl: string; sections: Record<string, string> }
+  entry: { challenge: string; youtubeUrl: string; sections: Record<string, string> }
 ): Promise<string | null> => {
   if (!db || !state.isStaff) return 'Sign in as staff to change a team\'s video or written sections.';
   try {
-    await updateDoc(doc(db, 'entries', teamId), {
+    await setDoc(doc(db, 'entries', teamId), {
+      challenge: entry.challenge,
       youtubeUrl: entry.youtubeUrl,
       sections: entry.sections,
       updatedAt: serverTimestamp(),
@@ -1093,6 +1145,21 @@ export const saveEntry = async (
     return null;
   } catch (e) {
     return plainMessage(e);
+  }
+};
+
+// Staff: EH Round 1 hand entry, "Set up Round 1 for hand entry": the written
+// section headings, in order, when there are none (the upload used to write
+// them). Only this field of the competition document changes.
+export const saveRound1Sections = async (sections: Round1Section[]): Promise<boolean> => {
+  if (!db || !state.isStaff) return false;
+  try {
+    await updateDoc(compRef(), { round1Sections: sections });
+    setState({ round1Sections: sections });
+    return true;
+  } catch (e) {
+    setState({ error: plainMessage(e) });
+    return false;
   }
 };
 

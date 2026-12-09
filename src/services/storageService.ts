@@ -14,7 +14,7 @@ import { computeTeamSummaries } from './scoring';
 import { nextVersion, scoresForRubric } from './judgeScores';
 import { isInRegion } from './regions';
 import { boothStandings, finaleRound, missingScores, teamHasRoundScores } from './finalists';
-import { EH_DATE, EH_FINALE_RUBRIC_NAME, EH_ROUND2_NAME, EH_ROUND3_NAME } from './ehUpload';
+import { EH_DATE, EH_FINALE_RUBRIC_NAME, EH_ROUND2_NAME, EH_ROUND3_NAME, handEntrySetup } from './ehUpload';
 
 // MSP-45: the shared database layer (services/cloud.ts) registers these hooks
 // so that local saves are also sent to Firebase. Without them (tests, or no
@@ -22,7 +22,15 @@ import { EH_DATE, EH_FINALE_RUBRIC_NAME, EH_ROUND2_NAME, EH_ROUND3_NAME } from '
 export interface CloudHooks {
   onCompetitionSaved: (comp: Competition) => void;
   onSubmissionSaved: (sub: JudgeScoreSubmission) => void;
+  // Two staff at once (EH Dec 16 hand entry): one team or judge change,
+  // applied by the database layer to the latest shared record, so it never
+  // undoes another person's change. Without it, the whole record is saved.
+  onCompetitionChange?: (change: (comp: Competition) => Competition) => void;
 }
+
+// A new team or judge id. The random end keeps two laptops that add at the
+// same moment from making the same id.
+const newId = (kind: 'team' | 'judge') => `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
 // Fired on window whenever data changes because another device changed it.
 export const DATA_CHANGED_EVENT = 'tac-data-changed';
@@ -99,6 +107,29 @@ class StorageService {
   saveCompetition(comp: Competition): void {
     this.writeLocal(STORAGE_KEYS.COMPETITION, comp);
     this.hooks?.onCompetitionSaved(comp);
+  }
+
+  // One change to the competition (add, fix or remove a team or judge). It
+  // shows here at once; the shared database applies the same change to its
+  // latest copy, so two staff working at the same time keep both changes.
+  // The change must work on any copy: it names the team or judge by id.
+  private changeCompetition(change: (comp: Competition) => Competition): void {
+    const next = change(this.getCompetition());
+    this.writeLocal(STORAGE_KEYS.COMPETITION, next);
+    if (this.hooks?.onCompetitionChange) this.hooks.onCompetitionChange(change);
+    else this.hooks?.onCompetitionSaved(next);
+  }
+
+  // EH Round 1 hand entry: "Set up Round 1 for hand entry" (see
+  // handEntrySetup). Only while Round 1 is a draft with no scores, as right
+  // after the Dec 16 reset.
+  setUpRound1HandEntry(): { ok: true } | { ok: false; error: 'no-round-1' | 'not-draft' | 'has-scores' } {
+    const round1 = this.getCompetition().rounds.find((r) => r.roundType === 'booth');
+    if (!round1) return { ok: false, error: 'no-round-1' };
+    if (round1.status !== 'draft' || round1.isLocked) return { ok: false, error: 'not-draft' };
+    if (this.roundHasScores(round1.id)) return { ok: false, error: 'has-scores' };
+    this.changeCompetition(handEntrySetup);
+    return { ok: true };
   }
 
   getTemplates(): RubricTemplate[] {
@@ -318,53 +349,37 @@ class StorageService {
 
   // --- JUDGE ROSTER MANAGEMENT ---
   addJudge(judge: Omit<Judge, 'id'>): Judge {
-    const comp = this.getCompetition();
-    const newJudge: Judge = {
-      ...judge,
-      id: `judge-${Date.now()}`,
-    };
-    comp.judges.push(newJudge);
-    this.saveCompetition(comp);
+    const newJudge: Judge = { ...judge, id: newId('judge') };
+    this.changeCompetition((c) => (c.judges.some((j) => j.id === newJudge.id) ? c : { ...c, judges: [...c.judges, newJudge] }));
     return newJudge;
   }
 
   // MSP-38: move a Round 1 judge to another booth (or to no booth).
   updateJudge(judgeId: string, changes: Partial<Omit<Judge, 'id'>>): Judge | null {
-    const comp = this.getCompetition();
-    const judge = comp.judges.find((j) => j.id === judgeId);
+    const judge = this.getCompetition().judges.find((j) => j.id === judgeId);
     if (!judge) return null;
-    Object.assign(judge, changes);
-    this.saveCompetition(comp);
-    return judge;
+    this.changeCompetition((c) => ({ ...c, judges: c.judges.map((j) => (j.id === judgeId ? { ...j, ...changes } : j)) }));
+    return { ...judge, ...changes };
   }
 
   removeJudge(judgeId: string): boolean {
-    const comp = this.getCompetition();
-    const beforeCount = comp.judges.length;
-    comp.judges = comp.judges.filter((j) => j.id !== judgeId);
-    if (comp.judges.length !== beforeCount) {
-      this.saveCompetition(comp);
-      return true;
-    }
-    return false;
+    if (!this.getCompetition().judges.some((j) => j.id === judgeId)) return false;
+    this.changeCompetition((c) => ({ ...c, judges: c.judges.filter((j) => j.id !== judgeId) }));
+    return true;
   }
 
   // --- TEAM EDITOR (MSP-43) ---
   addTeam(team: { name: string; founderNames?: string; school?: string; boothCategory: string }): Team {
-    const comp = this.getCompetition();
-    const newTeam: Team = { ...team, id: `team-${Date.now()}`, bonusPoints: 0 };
-    comp.teams.push(newTeam);
-    this.saveCompetition(comp);
+    const newTeam: Team = { ...team, id: newId('team'), bonusPoints: 0 };
+    this.changeCompetition((c) => (c.teams.some((t) => t.id === newTeam.id) ? c : { ...c, teams: [...c.teams, newTeam] }));
     return newTeam;
   }
 
   updateTeam(teamId: string, changes: Partial<Omit<Team, 'id'>>): Team | null {
-    const comp = this.getCompetition();
-    const team = comp.teams.find((t) => t.id === teamId);
+    const team = this.getCompetition().teams.find((t) => t.id === teamId);
     if (!team) return null;
-    Object.assign(team, changes);
-    this.saveCompetition(comp);
-    return team;
+    this.changeCompetition((c) => ({ ...c, teams: c.teams.map((t) => (t.id === teamId ? { ...t, ...changes } : t)) }));
+    return { ...team, ...changes };
   }
 
   teamHasScores(teamId: string): boolean {
@@ -374,11 +389,8 @@ class StorageService {
   // A team with scores is never removed, so no score silently disappears.
   removeTeam(teamId: string): boolean {
     if (this.teamHasScores(teamId)) return false;
-    const comp = this.getCompetition();
-    const before = comp.teams.length;
-    comp.teams = comp.teams.filter((t) => t.id !== teamId);
-    if (comp.teams.length === before) return false;
-    this.saveCompetition(comp);
+    if (!this.getCompetition().teams.some((t) => t.id === teamId)) return false;
+    this.changeCompetition((c) => ({ ...c, teams: c.teams.filter((t) => t.id !== teamId) }));
     return true;
   }
 
